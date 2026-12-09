@@ -126,24 +126,26 @@ One click on a platform, or a template for the self-hosted PaaS you already run.
 
 Every setting in this table is an environment variable or a key in `config.json`. Environment is read first and the file overrides it. The command-line flags further down take an environment variable but no `config.json` key.
 
-| Setting                         | Environment variable             | Default                                                      |
-| ------------------------------- | -------------------------------- | ------------------------------------------------------------ |
-| IMAP host and port              | `IMAP_HOST`, `IMAP_PORT`         | required, `993`                                              |
-| IMAP username and password      | `IMAP_USERNAME`, `IMAP_PASSWORD` | required                                                     |
-| Mailbox to read                 | `IMAP_MAILBOX`                   | `INBOX`                                                      |
-| Implicit TLS                    | `IMAP_USE_TLS`                   | `true`                                                       |
-| STARTTLS on a plaintext port    | `IMAP_STARTTLS`                  | `false`                                                      |
-| Internal CA bundle, PEM         | `IMAP_TLS_CA_FILE`               | unset                                                        |
-| Skip certificate verification   | `IMAP_TLS_SKIP_VERIFY`           | `false`                                                      |
-| Mark fetched mail as seen       | `IMAP_MARK_AS_SEEN`              | `true`                                                       |
-| Move processed mail to          | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
-| Maildir intake instead of IMAP  | `MAILDIR_PATH`                   | unset                                                        |
-| Maildir deadletter mailbox      | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
-| Database file                   | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
-| HTTP listen                     | `SERVER_HOST`, `SERVER_PORT`     | `127.0.0.1`, `8080`, `0.0.0.0` in Docker                     |
-| Seconds between fetches         | `FETCH_INTERVAL`                 | `300`                                                        |
-| Log level                       | `LOG_LEVEL`                      | `info`                                                       |
-| Log format: `console` or `json` | `LOG_FORMAT`                     | `console`                                                    |
+| Setting                        | Environment variable             | Default                                                      |
+| ------------------------------ | -------------------------------- | ------------------------------------------------------------ |
+| IMAP host and port             | `IMAP_HOST`, `IMAP_PORT`         | required, `993`                                              |
+| IMAP username and password     | `IMAP_USERNAME`, `IMAP_PASSWORD` | required                                                     |
+| Mailbox to read                | `IMAP_MAILBOX`                   | `INBOX`                                                      |
+| Implicit TLS                   | `IMAP_USE_TLS`                   | `true`                                                       |
+| STARTTLS on a plaintext port   | `IMAP_STARTTLS`                  | `false`                                                      |
+| Internal CA bundle, PEM        | `IMAP_TLS_CA_FILE`               | unset                                                        |
+| Skip certificate verification  | `IMAP_TLS_SKIP_VERIFY`           | `false`                                                      |
+| Mark fetched mail as seen      | `IMAP_MARK_AS_SEEN`              | `true`                                                       |
+| Move processed mail to         | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
+| Maildir intake instead of IMAP | `MAILDIR_PATH`                   | unset                                                        |
+| Maildir deadletter mailbox     | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
+| Database file                  | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
+| HTTP listen                    | `SERVER_HOST`, `SERVER_PORT`     | `127.0.0.1`, `8080`, `0.0.0.0` in Docker                     |
+| Seconds between fetches        | `FETCH_INTERVAL`                 | `300`                                                        |
+| Seconds to drain on shutdown   | `SHUTDOWN_TIMEOUT_SECONDS`       | `10`                                                         |
+| Log level                      | `LOG_LEVEL`                      | `info`                                                       |
+
+On `SIGTERM` or `SIGINT` the HTTP server stops accepting connections and gives in-flight requests `SHUTDOWN_TIMEOUT_SECONDS` to finish; only then is the database closed.
 
 The dashboard listens on loopback unless `SERVER_HOST` says otherwise. Set `SERVER_HOST=0.0.0.0` to reach it from another host; the container images already do, since Docker forwards the port to the container's interface rather than its loopback. A `server.host` in the config file overrides `SERVER_HOST`, which is why the sample config leaves the key out.
 
@@ -170,7 +172,7 @@ On a host that already receives the reports, point `MAILDIR_PATH` at the Maildir
 
 `parse-dmarc --mcp` exposes the same data to an AI assistant over the Model Context Protocol: nine tools, from `get_statistics` to `parse_dmarc_report`, over stdio or HTTP with optional OAuth2. Setup and the tool list are in [docs/MCP.md](docs/MCP.md).
 
-The HTTP API behind the dashboard is five `GET` routes: `/api/statistics`, `/api/reports`, `/api/reports/{id}`, `/api/top-sources` and `/api/version`. None of them has authentication, so keep the port behind your reverse proxy or VPN.
+The HTTP API behind the dashboard is five `GET` routes: `/api/statistics`, `/api/reports`, `/api/reports/{id}`, `/api/top-sources` and `/api/version`. None of them has authentication, so keep the port behind your reverse proxy or VPN. `/healthz` answers 200 while the process serves HTTP and `/readyz` 200 while the database answers too (503 otherwise), for liveness and readiness probes.
 
 To serve the dashboard under a path such as `https://example.com/dmarc/`, have the proxy strip the prefix before forwarding, for example nginx's `location /dmarc/ { proxy_pass http://127.0.0.1:8080/; }` ([full example](contrib/nginx/default.conf)). The dashboard loads its assets and API relative to the page, so it needs no setting of its own.
 

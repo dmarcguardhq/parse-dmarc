@@ -203,22 +203,33 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 	}
 
 	log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-	processed, _ := processReports(result.Reports, store, m)
+	processed, failed := processReports(result.Reports, store, m)
+
+	// A message none of whose reports reached the store is neither marked
+	// seen nor moved: it stays unread in the mailbox, and the next fetch reads
+	// it again.
+	if len(failed) > 0 {
+		log.Warn().Int("count", len(failed)).Str("mailbox", cfg.IMAP.Mailbox).
+			Msg("left messages whose reports were not stored unread; the next fetch retries them")
+	}
+	done := slices.DeleteFunc(slices.Clone(result.MessageIDs), func(uid uint32) bool {
+		return slices.Contains(failed, uid)
+	})
 
 	// Post-processing: mark as seen and/or move messages
-	if len(result.MessageIDs) > 0 {
+	if len(done) > 0 {
 		if cfg.IMAP.MarkAsSeen {
-			if err := client.MarkAsSeen(result.MessageIDs); err != nil {
+			if err := client.MarkAsSeen(done); err != nil {
 				log.Error().Err(err).Msg("failed to mark messages as seen")
 			} else {
-				log.Info().Int("count", len(result.MessageIDs)).Msg("marked messages as seen")
+				log.Info().Int("count", len(done)).Msg("marked messages as seen")
 			}
 		}
 		if cfg.IMAP.ProcessedMailbox != "" {
-			if err := client.MoveMessages(result.MessageIDs, cfg.IMAP.ProcessedMailbox); err != nil {
+			if err := client.MoveMessages(done, cfg.IMAP.ProcessedMailbox); err != nil {
 				log.Error().Err(err).Msg("failed to move messages to processed mailbox")
 			} else {
-				log.Info().Int("count", len(result.MessageIDs)).Str("mailbox", cfg.IMAP.ProcessedMailbox).Msg("moved messages to processed mailbox")
+				log.Info().Int("count", len(done)).Str("mailbox", cfg.IMAP.ProcessedMailbox).Msg("moved messages to processed mailbox")
 			}
 		}
 	}

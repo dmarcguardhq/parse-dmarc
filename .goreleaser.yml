@@ -34,11 +34,44 @@ builds:
       - "-X main.commit={{.Commit}}"
       - "-X main.date={{.Date}}"
       - "-X main.builtBy=goreleaser"
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    # Every OS and architecture the code compiles for; goreleaser drops the
+    # pairs Go has no port for (darwin/386, windows/riscv64, ...).
+    goos:
+      - linux
+      - darwin
+      - windows
+      - freebsd
+      - openbsd
+      - netbsd
+    goarch:
+      - amd64
+      - arm64
+      - "386"
+      - arm
+      - riscv64
+      - ppc64le
+      - s390x
+      - loong64
+    goarm:
+      - "6"
+      - "7"
+    # The pure-Go SQLite driver (modernc.org/sqlite and its libc) ships no
+    # code for these six; they fail to compile. Remove an entry when the
+    # driver gains the port.
     ignore:
-      - goarch: arm
-        goos: windows
-      - goarch: arm64
-        goos: windows
+      - goos: netbsd
+        goarch: "386"
+      - goos: netbsd
+        goarch: arm
+      - goos: netbsd
+        goarch: arm64
+      - goos: openbsd
+        goarch: "386"
+      - goos: openbsd
+        goarch: arm
+      - goos: openbsd
+        goarch: riscv64
 
 archives:
   - id: default
@@ -56,6 +89,38 @@ archives:
       {{- if .Arm }}v{{ .Arm }}{{ end }}
 
 dist: .goreleaser-dist
+
+# Source tarball, so the source SBOM below has something to describe.
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+
+# SBOMs (SPDX, via syft) for every archive and for the source tarball.
+sboms:
+  - id: archive
+    artifacts: archive
+  - id: source
+    artifacts: source
+
+# Keyless cosign signature over checksums.txt, which covers every archive and
+# SBOM. The bundle holds the signature, the Fulcio certificate and the
+# transparency log entry:
+#
+#   cosign verify-blob --bundle checksums.txt.sigstore.json \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     --certificate-identity-regexp '^https://github.com/dmarcguardhq/parse-dmarc/' \
+#     checksums.txt
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+    output: true
 
 dockers_v2:
   - id: parse-dmarc
@@ -107,21 +172,20 @@ homebrew_casks:
       name: homebrew-tap
       owner: dmarcguardhq
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    # Homebrew quarantines unsigned binaries on macOS; without this the first
+    # run is blocked by Gatekeeper.
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/parse-dmarc"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/parse-dmarc"]
           end
-          puts "✨ parse-dmarc installed successfully!"
-          puts ""
-          puts "📝 Tip: You can enable shell completion by running:"
-          puts "   parse-dmarc completion bash  # for bash"
-          puts "   parse-dmarc completion zsh   # for zsh"
-          puts "   parse-dmarc completion fish  # for fish"
-          puts ""
-          puts "📚 For more information and usage instructions, visit:"
-          puts "   https://github.com/dmarcguardhq/parse-dmarc"
+    caveats: |
+      Shell completion:
+        parse-dmarc completion bash  # or zsh, fish
+
+      Documentation:
+        https://github.com/dmarcguardhq/parse-dmarc
   # NOTE: legacy tap so `brew tap meysam81/tap` users keep upgrading; drop once the old tap is archived
   - name: parse-dmarc
     description: Single-binary, zero-dependency DMARC parser with a modern web dashboard.
@@ -132,21 +196,20 @@ homebrew_casks:
       name: homebrew-tap
       owner: meysam81
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    # Homebrew quarantines unsigned binaries on macOS; without this the first
+    # run is blocked by Gatekeeper.
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/parse-dmarc"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/parse-dmarc"]
           end
-          puts "✨ parse-dmarc installed successfully!"
-          puts ""
-          puts "📝 Tip: You can enable shell completion by running:"
-          puts "   parse-dmarc completion bash  # for bash"
-          puts "   parse-dmarc completion zsh   # for zsh"
-          puts "   parse-dmarc completion fish  # for fish"
-          puts ""
-          puts "📚 For more information and usage instructions, visit:"
-          puts "   https://github.com/dmarcguardhq/parse-dmarc"
+    caveats: |
+      Shell completion:
+        parse-dmarc completion bash  # or zsh, fish
+
+      Documentation:
+        https://github.com/dmarcguardhq/parse-dmarc
 
 nix:
   # Binary package for Nix users, same model as the brew tap: goreleaser

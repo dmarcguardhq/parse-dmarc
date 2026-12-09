@@ -85,6 +85,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: ./go.mod
+          # A build cache of its own: the one lint and test share is keyed on
+          # go.sum alone and never holds the cross-compiled release targets.
+          cache-dependency-path: |
+            go.sum
+            .goreleaser.yml
       - name: Install syft
         uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
       - name: Setup Cosign CLI
@@ -104,7 +113,9 @@ jobs:
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean --snapshot
+          # Keyless signing needs the release job's identity; everything
+          # else in the pipeline runs.
+          args: release --clean --snapshot --skip=sign
         env:
           GITHUB_TOKEN: ${{ github.token }}
 

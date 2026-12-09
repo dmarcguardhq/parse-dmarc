@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-// Feedback represents the root DMARC aggregate report structure (RFC 7489)
+// Feedback represents the root DMARC aggregate report structure (RFC 7489,
+// RFC 9990). The element names match in both schemas.
 type Feedback struct {
 	XMLName         xml.Name        `xml:"feedback"`
 	Version         string          `xml:"version"`
@@ -28,6 +29,8 @@ type ReportMetadata struct {
 	ReportID         string    `xml:"report_id"`
 	DateRange        DateRange `xml:"date_range"`
 	Errors           []string  `xml:"error,omitempty"`
+	// Generator names the software that wrote the report (RFC 9990).
+	Generator string `xml:"generator,omitempty"`
 }
 
 // DateRange specifies the time range for the report
@@ -43,8 +46,12 @@ type PolicyPublished struct {
 	ASPF   string `xml:"aspf,omitempty"`  // SPF alignment mode (r=relaxed, s=strict)
 	P      string `xml:"p"`               // Policy (none, quarantine, reject)
 	SP     string `xml:"sp,omitempty"`    // Subdomain policy
-	PCT    int    `xml:"pct,omitempty"`   // Percentage of messages to filter
+	PCT    int    `xml:"pct,omitempty"`   // Percentage of messages to filter (RFC 7489 only)
 	FO     string `xml:"fo,omitempty"`    // Failure reporting options
+	// RFC 9990 additions.
+	NP              string `xml:"np,omitempty"`               // Non-existent subdomain policy
+	DiscoveryMethod string `xml:"discovery_method,omitempty"` // psl or treewalk
+	Testing         string `xml:"testing,omitempty"`          // y: the policy is in test mode
 }
 
 // Record represents a single record in the aggregate report
@@ -98,9 +105,10 @@ type DKIMResult struct {
 
 // SPFResult represents SPF authentication result
 type SPFResult struct {
-	Domain string `xml:"domain"`
-	Scope  string `xml:"scope,omitempty"` // helo, mfrom
-	Result string `xml:"result"`          // none, neutral, pass, fail, softfail, temperror, permerror
+	Domain      string `xml:"domain"`
+	Scope       string `xml:"scope,omitempty"` // helo, mfrom
+	Result      string `xml:"result"`          // none, neutral, pass, fail, softfail, temperror, permerror
+	HumanResult string `xml:"human_result,omitempty"`
 }
 
 // ParseReport parses a DMARC aggregate report from raw data
@@ -120,8 +128,66 @@ func ParseReport(data []byte) (*Feedback, error) {
 	if err := xml.Unmarshal(decompressed, &feedback); err != nil {
 		return nil, fmt.Errorf("XML parsing failed: %w", err)
 	}
+	feedback.normalize()
 
 	return &feedback, nil
+}
+
+// normalize evens out what reporters disagree on, so the same outcome is
+// stored and counted the same way: result words in lower case, a missing
+// org_name taken from the reporter's address.
+func (f *Feedback) normalize() {
+	md := &f.ReportMetadata
+	md.OrgName = strings.TrimSpace(md.OrgName)
+	md.ReportID = strings.TrimSpace(md.ReportID)
+	if md.OrgName == "" {
+		if _, domain, ok := strings.Cut(md.Email, "@"); ok {
+			md.OrgName = strings.ToLower(strings.TrimSpace(domain))
+		}
+	}
+
+	pp := &f.PolicyPublished
+	pp.Domain = strings.ToLower(strings.TrimSpace(pp.Domain))
+	pp.P = lowerTrim(pp.P)
+	pp.SP = lowerTrim(pp.SP)
+	pp.NP = lowerTrim(pp.NP)
+	pp.ADKIM = lowerTrim(pp.ADKIM)
+	pp.ASPF = lowerTrim(pp.ASPF)
+	pp.DiscoveryMethod = lowerTrim(pp.DiscoveryMethod)
+	pp.Testing = lowerTrim(pp.Testing)
+
+	for i := range f.Records {
+		r := &f.Records[i]
+		r.Row.SourceIP = strings.TrimSpace(r.Row.SourceIP)
+		pe := &r.Row.PolicyEvaluated
+		pe.Disposition = lowerTrim(pe.Disposition)
+		pe.DKIM = lowerTrim(pe.DKIM)
+		pe.SPF = lowerTrim(pe.SPF)
+		for j := range pe.Reason {
+			pe.Reason[j].Type = lowerTrim(pe.Reason[j].Type)
+		}
+
+		id := &r.Identifiers
+		id.HeaderFrom = strings.ToLower(strings.TrimSpace(id.HeaderFrom))
+		id.EnvelopeFrom = strings.ToLower(strings.TrimSpace(id.EnvelopeFrom))
+		id.EnvelopeTo = strings.ToLower(strings.TrimSpace(id.EnvelopeTo))
+
+		for j := range r.AuthResults.DKIM {
+			d := &r.AuthResults.DKIM[j]
+			d.Domain = strings.ToLower(strings.TrimSpace(d.Domain))
+			d.Result = lowerTrim(d.Result)
+		}
+		for j := range r.AuthResults.SPF {
+			sr := &r.AuthResults.SPF[j]
+			sr.Domain = strings.ToLower(strings.TrimSpace(sr.Domain))
+			sr.Scope = lowerTrim(sr.Scope)
+			sr.Result = lowerTrim(sr.Result)
+		}
+	}
+}
+
+func lowerTrim(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
 }
 
 // tryDecompress attempts to decompress data (gzip or zip). Detection is

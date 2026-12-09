@@ -126,24 +126,25 @@ One click on a platform, or a template for the self-hosted PaaS you already run.
 
 Every setting in this table is an environment variable or a key in `config.json`. Environment is read first and the file overrides it. The command-line flags further down take an environment variable but no `config.json` key.
 
-| Setting                        | Environment variable             | Default                                                      |
-| ------------------------------ | -------------------------------- | ------------------------------------------------------------ |
-| IMAP host and port             | `IMAP_HOST`, `IMAP_PORT`         | required, `993`                                              |
-| IMAP username and password     | `IMAP_USERNAME`, `IMAP_PASSWORD` | required                                                     |
-| Mailbox to read                | `IMAP_MAILBOX`                   | `INBOX`                                                      |
-| Implicit TLS                   | `IMAP_USE_TLS`                   | `true`                                                       |
-| STARTTLS on a plaintext port   | `IMAP_STARTTLS`                  | `false`                                                      |
-| Internal CA bundle, PEM        | `IMAP_TLS_CA_FILE`               | unset                                                        |
-| Skip certificate verification  | `IMAP_TLS_SKIP_VERIFY`           | `false`                                                      |
-| Mark fetched mail as seen      | `IMAP_MARK_AS_SEEN`              | `true`                                                       |
-| Move processed mail to         | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
-| Maildir intake instead of IMAP | `MAILDIR_PATH`                   | unset                                                        |
-| Maildir deadletter mailbox     | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
-| Database file                  | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
-| HTTP listen                    | `SERVER_HOST`, `SERVER_PORT`     | `127.0.0.1`, `8080`, `0.0.0.0` in Docker                     |
-| Seconds between fetches        | `FETCH_INTERVAL`                 | `300`                                                        |
-| Seconds to drain on shutdown   | `SHUTDOWN_TIMEOUT_SECONDS`       | `10`                                                         |
-| Log level                      | `LOG_LEVEL`                      | `info`                                                       |
+| Setting                         | Environment variable             | Default                                                      |
+| ------------------------------- | -------------------------------- | ------------------------------------------------------------ |
+| IMAP host and port              | `IMAP_HOST`, `IMAP_PORT`         | required, `993`                                              |
+| IMAP username and password      | `IMAP_USERNAME`, `IMAP_PASSWORD` | required                                                     |
+| Mailbox to read                 | `IMAP_MAILBOX`                   | `INBOX`                                                      |
+| Implicit TLS                    | `IMAP_USE_TLS`                   | `true`                                                       |
+| STARTTLS on a plaintext port    | `IMAP_STARTTLS`                  | `false`                                                      |
+| Internal CA bundle, PEM         | `IMAP_TLS_CA_FILE`               | unset                                                        |
+| Skip certificate verification   | `IMAP_TLS_SKIP_VERIFY`           | `false`                                                      |
+| Mark fetched mail as seen       | `IMAP_MARK_AS_SEEN`              | `true`                                                       |
+| Move processed mail to          | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
+| Maildir intake instead of IMAP  | `MAILDIR_PATH`                   | unset                                                        |
+| Maildir deadletter mailbox      | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
+| Database file                   | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
+| HTTP listen                     | `SERVER_HOST`, `SERVER_PORT`     | `127.0.0.1`, `8080`, `0.0.0.0` in Docker                     |
+| Seconds between fetches         | `FETCH_INTERVAL`                 | `300`                                                        |
+| Seconds to drain on shutdown    | `SHUTDOWN_TIMEOUT_SECONDS`       | `10`                                                         |
+| Log level                       | `LOG_LEVEL`                      | `info`                                                       |
+| Log format: `console` or `json` | `LOG_FORMAT`                     | `console`                                                    |
 
 On `SIGTERM` or `SIGINT` the HTTP server stops accepting connections and gives in-flight requests `SHUTDOWN_TIMEOUT_SECONDS` to finish; only then is the database closed.
 

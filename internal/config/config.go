@@ -82,7 +82,10 @@ type ServerConfig struct {
 	// ShutdownTimeoutSeconds bounds how long in-flight requests may finish
 	// once the process is asked to stop.
 	ShutdownTimeoutSeconds int `json:"shutdown_timeout_seconds" env:"SHUTDOWN_TIMEOUT_SECONDS" envDefault:"10"`
-	Port                   int `json:"port" env:"SERVER_PORT" envDefault:"8080"`
+	// CORSAllowedOrigins lists the origins (comma-separated, or "*") that may
+	// read the API from another origin. Empty sends no CORS headers.
+	CORSAllowedOrigins string `json:"cors_allowed_origins" env:"CORS_ALLOWED_ORIGINS"`
+	Port               int    `json:"port" env:"SERVER_PORT" envDefault:"8080"`
 	// Host is omitted from a sample config on purpose: the JSON file overrides
 	// the environment, so pinning it there would silently beat SERVER_HOST.
 	Host string `json:"host,omitempty" env:"SERVER_HOST" envDefault:""`

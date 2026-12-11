@@ -118,6 +118,10 @@ jobs:
           args: release --clean --snapshot --skip=sign
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: The release image serves MCP on a fresh volume
+        run: |
+          bin=$(jq -r '[.[] | select(.type == "Binary" and .goos == "linux" and .goarch == "amd64")][0].path' .goreleaser-dist/artifacts.json)
+          scripts/smoke-release-image.sh "$bin"
 
   # The dashboard behind real nginx under /dmarc/, in headless Chrome: fails
   # when an asset or API URL stops being relative to the page.

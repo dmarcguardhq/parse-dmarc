@@ -24,7 +24,7 @@ Docker, sharing the volume with a running instance:
 docker run --rm -i -v parse-dmarc:/data dmarcguard/parse-dmarc --mcp
 ```
 
-The server is listed in the official MCP registry as `io.github.dmarcguardhq/parse-dmarc`. The entry starts the container with `--mcp` and mounts the `parse-dmarc` volume at `/data`.
+Each release is published to the official MCP registry as `io.github.dmarcguardhq/parse-dmarc`. The entry starts the container with `--mcp` and mounts the `parse-dmarc` volume at `/data`.
 
 Every flag has an environment variable: `PARSE_DMARC_MCP=true`, `PARSE_DMARC_MCP_HTTP=:8081`.
 

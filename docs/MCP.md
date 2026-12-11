@@ -21,8 +21,10 @@ parse-dmarc --mcp-http :8081 --config config.json
 Docker, sharing the volume with a running instance:
 
 ```bash
-docker run --rm -i -v parse-dmarc:/data ghcr.io/dmarcguardhq/parse-dmarc:latest --mcp
+docker run --rm -i -v parse-dmarc:/data dmarcguard/parse-dmarc --mcp
 ```
+
+The server is listed in the official MCP registry as `io.github.dmarcguardhq/parse-dmarc`. The entry starts the container with `--mcp` and mounts the `parse-dmarc` volume at `/data`.
 
 Every flag has an environment variable: `PARSE_DMARC_MCP=true`, `PARSE_DMARC_MCP_HTTP=:8081`.
 

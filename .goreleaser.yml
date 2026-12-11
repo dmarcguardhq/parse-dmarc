@@ -147,7 +147,7 @@ dockers_v2:
       "org.opencontainers.image.revision": "{{.FullCommit}}"
       "org.opencontainers.image.source": "{{.GitURL}}"
       "org.opencontainers.image.version": "{{.Version}}"
-      "io.modelcontextprotocol.server.name": "io.github.meysam81/parse-dmarc"
+      "io.modelcontextprotocol.server.name": "io.github.dmarcguardhq/parse-dmarc"
 
 docker_signs:
   - id: default

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "description": "Query your DMARC aggregate reports: compliance, sending IPs, SPF and DKIM results.",
+  "name": "io.github.dmarcguardhq/parse-dmarc",
+  "packages": [
+    {
+      "identifier": "ghcr.io/dmarcguardhq/parse-dmarc:v0.0.0",
+      "packageArguments": [
+        {
+          "name": "--mcp",
+          "type": "named"
+        }
+      ],
+      "registryType": "oci",
+      "runtimeArguments": [
+        {
+          "description": "The volume a running Parse DMARC instance writes its database to",
+          "isRequired": true,
+          "name": "--mount",
+          "type": "named",
+          "value": "type=volume,src={data_volume},dst=/data",
+          "variables": {
+            "data_volume": {
+              "default": "parse-dmarc",
+              "description": "Docker volume holding the database",
+              "isRequired": true
+            }
+          }
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ],
+  "repository": {
+    "id": "1089959979",
+    "source": "github",
+    "url": "https://github.com/dmarcguardhq/parse-dmarc"
+  },
+  "title": "Parse DMARC",
+  "version": "0.0.0",
+  "websiteUrl": "https://github.com/dmarcguardhq/parse-dmarc"
+}

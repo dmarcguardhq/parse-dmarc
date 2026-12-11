@@ -137,6 +137,7 @@ Every setting in this table is an environment variable or a key in `config.json`
 | Skip certificate verification   | `IMAP_TLS_SKIP_VERIFY`           | `false`                                                      |
 | Mark fetched mail as seen       | `IMAP_MARK_AS_SEEN`              | `true`                                                       |
 | Move processed mail to          | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
+| IMAP idle timeout, seconds      | `IMAP_TIMEOUT_SECONDS`           | `60`                                                         |
 | Maildir intake instead of IMAP  | `MAILDIR_PATH`                   | unset                                                        |
 | Maildir deadletter mailbox      | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
 | Database file                   | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
@@ -155,6 +156,8 @@ Providers: Gmail is `imap.gmail.com` on 993 with an App Password. Microsoft 365 
 Note: If using Gmail, to have processed messages moved to the trash, set the `IMAP_PROCESSED_MAILBOX` environment variable to `[Gmail]/Trash`.
 
 An IMAP server whose certificate comes from your own CA fails with `x509: certificate signed by unknown authority`. Mount the CA bundle and point `IMAP_TLS_CA_FILE` at it; verification stays on. `IMAP_TLS_SKIP_VERIFY=true` also connects and is the last resort, because the session can then be intercepted. `IMAP_STARTTLS=true` dials plaintext, usually port 143, and upgrades; it takes precedence over `IMAP_USE_TLS`. Turning TLS off entirely is plaintext IMAP, and most servers refuse `LOGIN` on it.
+
+`IMAP_TIMEOUT_SECONDS` is how long the client waits for the server to send or accept anything while it connects or runs a command. A large backlog keeps downloading for as long as data arrives; a server that goes quiet ends that fetch with an error, and the next fetch runs at the following interval.
 
 On a host that already receives the reports, point `MAILDIR_PATH` at the Maildir (for example `/var/mail/dmarc/Maildir`) and no IMAP settings are needed: every fetch reads `<MAILDIR_PATH>/new` and moves each message to `<MAILDIR_PATH>/cur` once it has been parsed. The messages are read as whole emails, exactly as Postfix or Courier deliver them. A message no report can be read from, or whose report does not parse, is moved to `<MAILDIR_PATH>/DEADLETTER` (`IMAP_DEADLETTER_BOX`) instead, so an operator sees what the parser dropped.
 

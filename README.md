@@ -61,6 +61,14 @@ docker run -d --name parse-dmarc -p 8080:8080 \
   dmarcguard/parse-dmarc
 ```
 
+The container runs as UID and GID 65532. A fresh named volume is writable by any UID, so `docker run --user` with another UID works too. On Kubernetes, set `fsGroup: 65532` so the volume behind `/data` is writable.
+
+Upgrading from an image that ran as root: the database in your volume belongs to root, and the container stops at startup with `database is read-only to this process`. Hand the volume to the new user once, then start it again:
+
+```bash
+docker run --rm -v parse-dmarc:/data busybox chown -R 65532:65532 /data
+```
+
 Homebrew on macOS or Linux:
 
 ```bash

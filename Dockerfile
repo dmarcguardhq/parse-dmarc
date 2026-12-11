@@ -47,8 +47,14 @@ ENV PARSE_DMARC_CONFIG=/app/config.json \
 
 COPY --from=backend-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=backend-builder /app/parse-dmarc /usr/local/bin/parse-dmarc
+# /data stays writable by any UID (#171): OpenShift's arbitrary UID,
+# `docker run --user` and rootless Podman all start on a fresh volume.
 COPY --from=backend-builder --chmod=0777 /data /data
 COPY --from=backend-builder /tmp /tmp
+
+# The release images (Dockerfile.goreleaser, distroless nonroot) run as the
+# same user.
+USER 65532:65532
 
 EXPOSE 8080
 

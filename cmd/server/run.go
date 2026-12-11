@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -61,6 +62,14 @@ func run(ctx context.Context, version, commit, date string) error {
 	// Handle MCP mode
 	if mcpMode || mcpHTTPAddr != "" {
 		return runMCPServer(ctx, store, version)
+	}
+
+	// Fetching writes every report it reads; fail now rather than serve a
+	// dashboard that never fills.
+	if !serveOnly {
+		if err := checkDatabaseWritable(ctx, store, cfg.Database.Path); err != nil {
+			return err
+		}
 	}
 
 	// Initialize metrics if enabled
@@ -146,6 +155,22 @@ func run(ctx context.Context, version, commit, date string) error {
 			return nil
 		}
 	}
+}
+
+// checkDatabaseWritable turns a database the process can only read into an
+// error that says how to fix it. Container images before the switch to a
+// non-root user ran as root, so a database they created belongs to root.
+func checkDatabaseWritable(ctx context.Context, store *storage.Storage, path string) error {
+	err := store.CheckWritable(ctx)
+	if errors.Is(err, storage.ErrReadOnly) {
+		dir := filepath.Dir(path)
+		return fmt.Errorf("%s: %w; give uid %d the database and its directory, for example chown -R %d:%d %s (a database created by a container that ran as root belongs to root)",
+			path, err, os.Getuid(), os.Getuid(), os.Getgid(), dir)
+	}
+	if err != nil {
+		return fmt.Errorf("check database %s is writable: %w", path, err)
+	}
+	return nil
 }
 
 // fetchReports reads one batch of reports from the source the configuration

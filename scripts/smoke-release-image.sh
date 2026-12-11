@@ -33,7 +33,7 @@ docker volume create "$volume" >/dev/null
   echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
   sleep 5
   echo '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_statistics","arguments":{}}}'
-  sleep 3
+  sleep 10
 } | docker run --rm -i --mount "type=volume,src=$volume,dst=/data" "$image" --mcp >"$out" 2>"$err" || true
 
 fail() {

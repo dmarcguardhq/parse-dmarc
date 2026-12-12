@@ -186,7 +186,9 @@ homebrew_casks:
 
       Documentation:
         https://github.com/dmarcguardhq/parse-dmarc
-  # NOTE: legacy tap so `brew tap meysam81/tap` users keep upgrading; drop once the old tap is archived
+  # The first tap parse-dmarc shipped in. It keeps getting every release so
+  # `meysam81/tap/parse-dmarc` installs keep upgrading; the docs point new
+  # installs at dmarcguardhq/tap.
   - name: parse-dmarc
     description: Single-binary, zero-dependency DMARC parser with a modern web dashboard.
     homepage: https://github.com/dmarcguardhq/parse-dmarc

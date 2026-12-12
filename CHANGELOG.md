@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.7.4](https://github.com/dmarcguardhq/parse-dmarc/compare/v1.7.3...v1.7.4) (2026-12-12)
+
+
+### Features
+
+* **api:** liveness and readiness endpoints ([#265](https://github.com/dmarcguardhq/parse-dmarc/issues/265)) ([39f2ea4](https://github.com/dmarcguardhq/parse-dmarc/commit/39f2ea4f2762fcf1cc394a4954072680538c3ed5))
+* **logger:** JSON log format ([#266](https://github.com/dmarcguardhq/parse-dmarc/issues/266)) ([0231bab](https://github.com/dmarcguardhq/parse-dmarc/commit/0231bab2d5ca7f4c3ae0bd4ffe67b35c3100d629))
+
+
+### Bug Fixes
+
+* **docker:** the release image can write to a fresh data volume ([#280](https://github.com/dmarcguardhq/parse-dmarc/issues/280)) ([c62ce66](https://github.com/dmarcguardhq/parse-dmarc/commit/c62ce66899047dc77e1159d0807f581777cd67e6))
+* drain the HTTP server before closing the database on shutdown ([#264](https://github.com/dmarcguardhq/parse-dmarc/issues/264)) ([6345fd9](https://github.com/dmarcguardhq/parse-dmarc/commit/6345fd9d7616994bd5fdb6e2be032a3c659fc8e8))
+
+
+### Build & Dependencies
+
+* **deps:** pin dependencies ([#260](https://github.com/dmarcguardhq/parse-dmarc/issues/260)) ([ee1a178](https://github.com/dmarcguardhq/parse-dmarc/commit/ee1a1782e9a98cb92795239a756979f425af8925))
+* **deps:** pin docker/dockerfile docker tag to 572cebb ([#271](https://github.com/dmarcguardhq/parse-dmarc/issues/271)) ([5bdcf90](https://github.com/dmarcguardhq/parse-dmarc/commit/5bdcf90cd8b279fa9904d97d23cf2187ab62042e))
+* **deps:** update dependency prettier to v3.10.1 ([#273](https://github.com/dmarcguardhq/parse-dmarc/issues/273)) ([ee26697](https://github.com/dmarcguardhq/parse-dmarc/commit/ee26697ae7deea226a199e21cb458afe6e766b59))
+* **deps:** update module github.com/goccy/go-json to v0.12.0 ([#269](https://github.com/dmarcguardhq/parse-dmarc/issues/269)) ([33cb129](https://github.com/dmarcguardhq/parse-dmarc/commit/33cb1296947cf32d122416174d5bff46ed8bdb58))
+* **deps:** update module modernc.org/sqlite to v1.62.0 ([#252](https://github.com/dmarcguardhq/parse-dmarc/issues/252)) ([c1b7953](https://github.com/dmarcguardhq/parse-dmarc/commit/c1b7953b4d68d1a70373f7cc0ac9a334856ad7b2))
+* **deps:** update module modernc.org/sqlite to v1.63.0 ([#274](https://github.com/dmarcguardhq/parse-dmarc/issues/274)) ([86a816c](https://github.com/dmarcguardhq/parse-dmarc/commit/86a816cf603115904c43240733a506fa9e0bf4ff))
+* **deps:** update nginx docker tag to v1.31.7 ([#253](https://github.com/dmarcguardhq/parse-dmarc/issues/253)) ([f85415c](https://github.com/dmarcguardhq/parse-dmarc/commit/f85415cdf3b273e8a590a9cacdd2f2ea30f45ae6))
+* **deps:** update pre-commit hooks ([#270](https://github.com/dmarcguardhq/parse-dmarc/issues/270)) ([51ce9ab](https://github.com/dmarcguardhq/parse-dmarc/commit/51ce9ab3bb4c6f7505e7befb57078308b8dbb6de))
+* **release:** every platform the SQLite driver supports, SBOMs and signed checksums ([#275](https://github.com/dmarcguardhq/parse-dmarc/issues/275)) ([9fa2271](https://github.com/dmarcguardhq/parse-dmarc/commit/9fa2271043a7cb4f6f6dc6ad31a95e8535171131))
+
+
+### Chores
+
+* **deps:** lock file maintenance ([#251](https://github.com/dmarcguardhq/parse-dmarc/issues/251)) ([e862d64](https://github.com/dmarcguardhq/parse-dmarc/commit/e862d64f2c2435eb441ab905b0d5512e359e951f))
+* prepare release 1.7.4 ([6fbebba](https://github.com/dmarcguardhq/parse-dmarc/commit/6fbebba116a6a5dc504e94298cf76a861bb69bc6))
+* sponsor through GitHub Sponsors and Buy Me a Coffee only ([#279](https://github.com/dmarcguardhq/parse-dmarc/issues/279)) ([034cabf](https://github.com/dmarcguardhq/parse-dmarc/commit/034cabfec542e6315e0cf1d290c341791798a9b7))
+
+
+### CI
+
+* pin pre-commit hooks and CI tool versions ([#257](https://github.com/dmarcguardhq/parse-dmarc/issues/257)) ([c264d8e](https://github.com/dmarcguardhq/parse-dmarc/commit/c264d8e664bc023fdbb8c63bc88636b0408f3338))
+* **release:** publish the MCP manifest to the registry after each release ([#278](https://github.com/dmarcguardhq/parse-dmarc/issues/278)) ([a0ca5de](https://github.com/dmarcguardhq/parse-dmarc/commit/a0ca5def709e6f8d1805d78414fa5d339596801b))
+* **release:** skip brew and nix when the tap token is missing ([#281](https://github.com/dmarcguardhq/parse-dmarc/issues/281)) ([7bba751](https://github.com/dmarcguardhq/parse-dmarc/commit/7bba75124f246731a67506c4eb84e7349177d745))
+
 ## [1.7.3](https://github.com/dmarcguardhq/parse-dmarc/compare/v1.7.2...v1.7.3) (2026-11-08)
 
 

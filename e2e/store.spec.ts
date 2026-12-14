@@ -31,13 +31,53 @@ test.use({
 });
 
 // Fictional senders. Each is a documentation address (RFC 5737).
-const SENDERS = [
-  { ip: "192.0.2.10", spf: true, dkim: true, weight: 40 }, // the main mail platform
-  { ip: "192.0.2.25", spf: true, dkim: true, weight: 18 }, // the office relay
-  { ip: "198.51.100.14", spf: false, dkim: true, weight: 9 }, // newsletter service, DKIM only
-  { ip: "198.51.100.77", spf: true, dkim: false, weight: 5 }, // helpdesk, SPF only
-  { ip: "203.0.113.66", spf: false, dkim: false, weight: 4 }, // unknown host
-  { ip: "203.0.113.201", spf: false, dkim: false, weight: 2 }, // unknown host
+// spfDomain and dkimDomain default to the header_from domain; a sender that signs
+// or bounces as another domain does not align with it. No dkimDomain on a failing
+// sender means the mail carried no signature at all.
+type Sender = {
+  ip: string;
+  spf: boolean;
+  dkim: boolean;
+  weight: number;
+  selector?: string;
+  spfDomain?: string;
+  dkimDomain?: string;
+};
+const SENDERS: Sender[] = [
+  { ip: "192.0.2.10", spf: true, dkim: true, weight: 40, selector: "google" }, // the main mail platform
+  { ip: "192.0.2.25", spf: true, dkim: true, weight: 18, selector: "s1" }, // the office relay
+  {
+    ip: "198.51.100.14",
+    spf: false,
+    dkim: true,
+    weight: 9,
+    selector: "k1",
+    spfDomain: "bounce.mailer.example.net",
+  }, // newsletter service: DKIM aligned, SPF is its own
+  {
+    ip: "198.51.100.77",
+    spf: true,
+    dkim: false,
+    weight: 5,
+    selector: "s1",
+    dkimDomain: "lists.example.net",
+  }, // forwarder: SPF passes, its re-signed copy fails
+  {
+    ip: "203.0.113.66",
+    spf: false,
+    dkim: false,
+    weight: 4,
+    selector: "mail",
+    spfDomain: "bounce.example.net",
+    dkimDomain: "bulk-mailer.example.net",
+  }, // spoofer
+  {
+    ip: "203.0.113.201",
+    spf: false,
+    dkim: false,
+    weight: 2,
+    spfDomain: "mta.example.net",
+  }, // spoofer, unsigned
 ];
 const REPORTERS = [
   { org: "google.com", email: "noreply-dmarc-support@google.com" },
@@ -49,6 +89,12 @@ const DOMAINS = [
   { name: "example.org", policy: "none" },
 ];
 const DAYS = 14;
+
+function dkimRow(s: Sender, header: string) {
+  if (!s.dkim && !s.dkimDomain && !s.selector) return "";
+  const sel = s.selector ? `<selector>${s.selector}</selector>` : "";
+  return `<dkim><domain>${s.dkimDomain ?? header}</domain>${sel}<result>${s.dkim ? "pass" : "fail"}</result></dkim>`;
+}
 
 function reportEml(
   i: number,
@@ -72,7 +118,7 @@ function reportEml(
       : domain.policy === "none"
         ? "none"
         : "quarantine";
-    return `<record><row><source_ip>${s.ip}</source_ip><count>${count}</count><policy_evaluated><disposition>${disposition}</disposition><dkim>${s.dkim ? "pass" : "fail"}</dkim><spf>${s.spf ? "pass" : "fail"}</spf></policy_evaluated></row><identifiers><header_from>${domain.name}</header_from></identifiers><auth_results><spf><domain>${domain.name}</domain><result>${s.spf ? "pass" : "fail"}</result></spf><dkim><domain>${domain.name}</domain><result>${s.dkim ? "pass" : "fail"}</result></dkim></auth_results></record>`;
+    return `<record><row><source_ip>${s.ip}</source_ip><count>${count}</count><policy_evaluated><disposition>${disposition}</disposition><dkim>${s.dkim ? "pass" : "fail"}</dkim><spf>${s.spf ? "pass" : "fail"}</spf></policy_evaluated></row><identifiers><header_from>${domain.name}</header_from></identifiers><auth_results><spf><domain>${s.spfDomain ?? domain.name}</domain><result>${s.spf ? "pass" : "fail"}</result></spf>${dkimRow(s, domain.name)}</auth_results></record>`;
   }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <feedback><version>1.0</version><report_metadata><org_name>${reporter.org}</org_name><email>${reporter.email}</email><report_id>${id}</report_id><date_range><begin>${begin}</begin><end>${end}</end></date_range></report_metadata><policy_published><domain>${domain.name}</domain><adkim>r</adkim><aspf>r</aspf><p>${domain.policy}</p><sp>${domain.policy}</sp><pct>100</pct></policy_published>
@@ -198,14 +244,24 @@ test("store images", async ({ page }) => {
   await shot(page, "03-reports.png");
 
   // One report down to its records.
-  await page.locator("tbody tr").nth(2).click();
+  await page.locator("tbody tr", { hasText: "example.com" }).nth(1).click();
   await expect(page.locator(".drawer-root")).toBeVisible();
   await page.getByRole("button", { name: /^Records/ }).click();
   const failing = page.getByText("203.0.113.66").last();
   await expect(failing).toBeVisible();
-  await failing.evaluate((e) =>
-    e.scrollIntoView({ block: "center", behavior: "instant" }),
-  );
+  // The failing records, the first card whole just under the drawer header.
+  await failing.evaluate((e) => {
+    e.scrollIntoView({ block: "start", behavior: "instant" });
+    for (let p = e.parentElement; p; p = p.parentElement) {
+      if (
+        p.scrollHeight > p.clientHeight &&
+        getComputedStyle(p).overflowY !== "visible"
+      ) {
+        p.scrollTop -= 30;
+        break;
+      }
+    }
+  });
   await page.waitForTimeout(800);
   await shot(page, "04-report.png");
 

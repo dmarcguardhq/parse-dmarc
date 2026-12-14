@@ -9,6 +9,7 @@
   },
   "description": "DMARC Report Parser and Dashboard",
   "devDependencies": {
+    "@playwright/test": "1.64.1",
     "@vitejs/plugin-vue": "^6.0.8",
     "convert-svgs": "^1.0.5",
     "lightningcss": "^1.33.0",
@@ -40,7 +41,8 @@
     "build": "vite build",
     "prebuild": "convert-svgs ./public",
     "preview": "vite preview",
-    "start": "vite"
+    "start": "vite",
+    "store": "just backend && STORE=1 playwright test e2e/store.spec.ts"
   },
   "type": "module",
   "version": "1.0.1"

@@ -7,6 +7,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,6 +36,50 @@ type ReportMetadata struct {
 type DateRange struct {
 	Begin int64 `xml:"begin"`
 	End   int64 `xml:"end"`
+}
+
+// UnmarshalXML reads both dates as whole seconds, also when the reporter
+// writes them with decimals ("1609459200.000000").
+func (d *DateRange) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {
+	var text struct {
+		Begin string `xml:"begin"`
+		End   string `xml:"end"`
+	}
+	if err := decoder.DecodeElement(&text, &start); err != nil {
+		return err
+	}
+
+	begin, err := parseUnixSeconds(text.Begin)
+	if err != nil {
+		return fmt.Errorf("date_range begin: %w", err)
+	}
+	end, err := parseUnixSeconds(text.End)
+	if err != nil {
+		return fmt.Errorf("date_range end: %w", err)
+	}
+
+	d.Begin, d.End = begin, end
+	return nil
+}
+
+// parseUnixSeconds reads a Unix timestamp and drops its decimals. Empty text
+// is 0, as encoding/xml reads an empty number.
+func parseUnixSeconds(text string) (int64, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, nil
+	}
+
+	seconds, err := strconv.ParseInt(text, 10, 64)
+	if err == nil {
+		return seconds, nil
+	}
+
+	decimalSeconds, decimalErr := strconv.ParseFloat(text, 64)
+	if decimalErr != nil || math.IsNaN(decimalSeconds) || math.Abs(decimalSeconds) >= math.MaxInt64 {
+		return 0, err
+	}
+	return int64(decimalSeconds), nil
 }
 
 // PolicyPublished represents the DMARC policy as published in DNS

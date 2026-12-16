@@ -132,9 +132,11 @@ type Attachment struct {
 	Data     []byte
 }
 
-// FetchResult holds the fetched reports and the message sequence numbers
+// FetchResult holds the fetched reports and the IDs of the messages read
 type FetchResult struct {
-	Reports    []Report
+	Reports []Report
+	// MessageIDs are the IMAP UIDs of the messages read in this batch, as
+	// MarkAsSeen and MoveMessages take them and as Report.UID carries them.
 	MessageIDs []uint32
 	// DeadletterIDs are the messages of the batch that carried no report at
 	// all. The Maildir intake moves them to the deadletter mailbox instead of
@@ -177,7 +179,9 @@ func (c *Client) FetchDMARCReports() (*FetchResult, error) {
 	messages := make(chan *imap.Message, 10)
 	done := make(chan error, 1)
 
-	section := &imap.BodySectionName{Peek: !c.config.MarkAsSeen}
+	// Peek, so the fetch itself sets no \Seen flag: the caller marks only
+	// the messages whose reports it stored.
+	section := &imap.BodySectionName{Peek: true}
 	items := []imap.FetchItem{section.FetchItem(), imap.FetchEnvelope, imap.FetchFlags, imap.FetchUid}
 
 	go func() {
@@ -188,13 +192,19 @@ func (c *Client) FetchDMARCReports() (*FetchResult, error) {
 	var messageIDs []uint32
 
 	for msg := range messages {
-		messageIDs = append(messageIDs, msg.SeqNum)
-
+		// A response without the UID this FETCH asks for is the server
+		// announcing a flag change, not a message: Dovecot follows the first
+		// read of a message with one that adds $HasAttachment.
+		if msg.Uid == 0 {
+			c.log.Debug().Uint32("seq", msg.SeqNum).Msg("skipping FETCH response without a UID")
+			continue
+		}
 		r := msg.GetBody(section)
 		if r == nil {
 			c.log.Warn().Uint32("uid", msg.Uid).Msg("server didn't return message body")
 			continue
 		}
+		messageIDs = append(messageIDs, msg.Uid)
 
 		report := Report{
 			Subject:   msg.Envelope.Subject,
@@ -235,7 +245,7 @@ func (c *Client) FetchDMARCReports() (*FetchResult, error) {
 	return &FetchResult{Reports: reports, MessageIDs: messageIDs}, nil
 }
 
-// MarkAsSeen marks messages as seen
+// MarkAsSeen sets \Seen on the messages with these UIDs
 func (c *Client) MarkAsSeen(messageIDs []uint32) error {
 	if len(messageIDs) == 0 {
 		return nil
@@ -247,10 +257,11 @@ func (c *Client) MarkAsSeen(messageIDs []uint32) error {
 	item := imap.FormatFlagsOp(imap.AddFlags, true)
 	flags := []interface{}{imap.SeenFlag}
 
-	return c.client.Store(seqSet, item, flags, nil)
+	return c.client.UidStore(seqSet, item, flags, nil)
 }
 
-// MoveMessages moves messages to a destination mailbox using COPY + DELETE + EXPUNGE
+// MoveMessages moves the messages with these UIDs to a destination mailbox
+// using COPY + DELETE + EXPUNGE
 func (c *Client) MoveMessages(messageIDs []uint32, destMailbox string) error {
 	if len(messageIDs) == 0 {
 		return nil
@@ -265,14 +276,14 @@ func (c *Client) MoveMessages(messageIDs []uint32, destMailbox string) error {
 	seqSet.AddNum(messageIDs...)
 
 	// Copy to destination mailbox
-	if err := c.client.Copy(seqSet, destMailbox); err != nil {
+	if err := c.client.UidCopy(seqSet, destMailbox); err != nil {
 		return fmt.Errorf("copy to %s: %w", destMailbox, err)
 	}
 
 	// Mark originals as deleted
 	item := imap.FormatFlagsOp(imap.AddFlags, true)
 	flags := []interface{}{imap.DeletedFlag}
-	if err := c.client.Store(seqSet, item, flags, nil); err != nil {
+	if err := c.client.UidStore(seqSet, item, flags, nil); err != nil {
 		return fmt.Errorf("mark deleted: %w", err)
 	}
 

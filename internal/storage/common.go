@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -337,6 +338,43 @@ func (s *Storage) Ping(ctx context.Context) error {
 
 func (s *Storage) Close() error {
 	return s.db.Close()
+}
+
+// ErrReadOnly means the process can read the database but not write it.
+var ErrReadOnly = errors.New("database is read-only to this process")
+
+// CheckWritable makes a change to the database and rolls it back. SQLite
+// opens a file it may not write read-only without complaint, and a
+// directory it may not write fails only once a write needs its journal, so
+// a database owned by another user would otherwise serve the dashboard and
+// fail every save.
+func (s *Storage) CheckWritable(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("get connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// user_version lives in the header page, so setting it writes the
+	// database and its journal; the rollback restores it.
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("read user_version: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+1))
+	if isReadOnly(err) {
+		return fmt.Errorf("%w: %w", ErrReadOnly, err)
+	}
+	if err != nil {
+		return fmt.Errorf("write user_version: %w", err)
+	}
+	return nil
 }
 
 // DomainStats holds statistics for a single domain

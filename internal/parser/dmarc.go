@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -103,15 +104,27 @@ type SPFResult struct {
 	Result string `xml:"result"`          // none, neutral, pass, fail, softfail, temperror, permerror
 }
 
-// ParseReport parses a DMARC aggregate report from raw data
+// ParseReport parses a DMARC aggregate report from raw data, up to
+// defaultMaxReportSize bytes.
 func ParseReport(data []byte) (*Feedback, error) {
+	return ParseReportWithMaxSize(data, defaultMaxReportSize)
+}
+
+// ParseReportWithMaxSize parses a DMARC aggregate report from raw data and
+// rejects it when it is over maxSize bytes, raw or decompressed. A maxSize of
+// zero or less means defaultMaxReportSize.
+func ParseReportWithMaxSize(data []byte, maxSize int64) (*Feedback, error) {
+	if maxSize <= 0 {
+		maxSize = defaultMaxReportSize
+	}
+
 	// A raw (uncompressed) report gets the same ceiling as a decompressed one.
-	if len(data) > maxDecompressedSize {
-		return nil, errReportTooLarge
+	if int64(len(data)) > maxSize {
+		return nil, reportTooLargeError(maxSize)
 	}
 
 	// Try to decompress if needed
-	decompressed, err := tryDecompress(data)
+	decompressed, err := tryDecompress(data, maxSize)
 	if err != nil {
 		return nil, fmt.Errorf("decompression failed: %w", err)
 	}
@@ -128,62 +141,70 @@ func ParseReport(data []byte) (*Feedback, error) {
 // decisive so that a valid-but-oversized member is reported as an error
 // instead of silently falling through to "return the raw bytes" (which would
 // hand a bomb to the XML parser and re-buffer it).
-func tryDecompress(data []byte) ([]byte, error) {
+func tryDecompress(data []byte, maxSize int64) ([]byte, error) {
 	// gzip mandates its magic bytes, so this check is exact.
 	if bytes.HasPrefix(data, []byte{0x1f, 0x8b}) {
-		return decompressGzip(data)
+		return decompressGzip(data, maxSize)
 	}
 
 	// Let archive/zip decide: it locates the central directory from the end,
 	// so archives with a leading stub (self-extracting) are recognised too,
 	// which a fixed "PK\x03\x04" prefix check would miss.
 	if zipReader, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err == nil {
-		return decompressZip(zipReader)
+		return decompressZip(zipReader, maxSize)
 	}
 
 	// Not compressed.
 	return data, nil
 }
 
-// maxDecompressedSize bounds a single report, raw or decompressed. DMARC
-// aggregate reports are small (usually well under a megabyte); a generous
-// 16 MB ceiling stops a malicious sender from turning a tiny gzip/zip member
-// into a multi-gigabyte allocation (a decompression bomb).
-const maxDecompressedSize = 16 * 1024 * 1024
+// defaultMaxReportSize bounds a single report, raw or decompressed, when the
+// caller sets no cap of its own. DMARC aggregate reports are small (usually
+// well under a megabyte); a generous 16 MB ceiling stops a malicious sender
+// from turning a tiny gzip/zip member into a multi-gigabyte allocation (a
+// decompression bomb).
+const defaultMaxReportSize = 16 * 1024 * 1024
 
-var errReportTooLarge = fmt.Errorf("report exceeds %d bytes", maxDecompressedSize)
+var errReportTooLarge = errors.New("report exceeds the size cap")
 
-// readAllLimited reads from r but rejects streams that exceed
-// maxDecompressedSize instead of allocating without bound. The buffer starts
-// small so normal reports don't pay for the cap; growth stops at the cap, so a
-// bomb costs at most a few times maxDecompressedSize in transient allocation.
-func readAllLimited(r io.Reader) ([]byte, error) {
+// reportTooLargeError returns errReportTooLarge with the cap the report went
+// over.
+func reportTooLargeError(maxSize int64) error {
+	return fmt.Errorf("%w of %d bytes", errReportTooLarge, maxSize)
+}
+
+// readAllLimited reads from r but rejects streams that exceed maxSize
+// instead of allocating without bound. The buffer starts small so normal
+// reports don't pay for the cap; growth stops at the cap, so a bomb costs at
+// most a few times maxSize in transient allocation.
+func readAllLimited(r io.Reader, maxSize int64) ([]byte, error) {
 	// Read one byte past the cap so we can tell "exactly at the cap" from
 	// "over the cap".
 	buf := bytes.NewBuffer(make([]byte, 0, 64*1024))
-	n, err := io.Copy(buf, io.LimitReader(r, maxDecompressedSize+1))
+	n, err := io.Copy(buf, io.LimitReader(r, maxSize+1))
 	if err != nil {
 		return nil, err
 	}
-	if n > maxDecompressedSize {
-		return nil, errReportTooLarge
+	if n > maxSize {
+		return nil, reportTooLargeError(maxSize)
 	}
 	return buf.Bytes(), nil
 }
 
-// decompressGzip decompresses gzip data
-func decompressGzip(data []byte) ([]byte, error) {
+// decompressGzip decompresses gzip data, up to maxSize bytes.
+func decompressGzip(data []byte, maxSize int64) ([]byte, error) {
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = reader.Close() }()
 
-	return readAllLimited(reader)
+	return readAllLimited(reader, maxSize)
 }
 
-// decompressZip returns the first XML member of the archive.
-func decompressZip(zipReader *zip.Reader) ([]byte, error) {
+// decompressZip returns the first XML member of the archive, up to maxSize
+// bytes.
+func decompressZip(zipReader *zip.Reader, maxSize int64) ([]byte, error) {
 	// Pick the first XML member; archives may carry directories or __MACOSX noise.
 	for _, file := range zipReader.File {
 		if file.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
@@ -192,8 +213,8 @@ func decompressZip(zipReader *zip.Reader) ([]byte, error) {
 		// Reject a member whose declared uncompressed size is already over the
 		// cap before opening it. archive/zip stops a read that exceeds the
 		// declared size with ErrFormat, so an understated header can't bypass this.
-		if file.UncompressedSize64 > maxDecompressedSize {
-			return nil, errReportTooLarge
+		if file.UncompressedSize64 > uint64(maxSize) {
+			return nil, reportTooLargeError(maxSize)
 		}
 		rc, err := file.Open()
 		if err != nil {
@@ -201,7 +222,7 @@ func decompressZip(zipReader *zip.Reader) ([]byte, error) {
 		}
 		defer func() { _ = rc.Close() }()
 
-		return readAllLimited(rc)
+		return readAllLimited(rc, maxSize)
 	}
 
 	return nil, fmt.Errorf("no XML file in zip archive")

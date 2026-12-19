@@ -84,7 +84,8 @@ func run(ctx context.Context, version, commit, date string) error {
 
 	server := api.NewServer(store, cfg.Server.Host, cfg.Server.Port, m, log,
 		api.VersionInfo{Version: version, Commit: commit, Date: date},
-		api.WithShutdownTimeout(time.Duration(cfg.Server.ShutdownTimeoutSeconds)*time.Second))
+		api.WithShutdownTimeout(time.Duration(cfg.Server.ShutdownTimeoutSeconds)*time.Second),
+		api.WithCORSAllowedOrigins(cfg.Server.CORSAllowedOrigins))
 	serverErrChan := make(chan error, 1)
 	go func() {
 		serverErrChan <- server.Start(ctx)
@@ -228,7 +229,7 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 	}
 
 	log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-	processed, _ := processReports(result.Reports, store, m)
+	processed, _ := processReports(result.Reports, cfg.MaxReportSizeBytes(), store, m)
 
 	// Post-processing: mark as seen and/or move messages
 	if len(result.MessageIDs) > 0 {
@@ -290,7 +291,7 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 	var failed []uint32
 	if len(result.Reports) > 0 {
 		log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-		processed, failed = processReports(result.Reports, store, m)
+		processed, failed = processReports(result.Reports, cfg.MaxReportSizeBytes(), store, m)
 	} else {
 		log.Info().Msg("no new reports found")
 	}
@@ -330,10 +331,11 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 	return nil
 }
 
-// processReports parses and stores the report attachments of one batch. It
-// returns how many reports were saved, and the IDs of the messages that
-// reached the store with nothing, so the caller can flag them to the operator.
-func processReports(reports []imap.Report, store *storage.Storage, m *metrics.Metrics) (int, []uint32) {
+// processReports parses and stores the report attachments of one batch,
+// rejecting a report over maxReportSize bytes. It returns how many reports
+// were saved, and the IDs of the messages that reached the store with
+// nothing, so the caller can flag them to the operator.
+func processReports(reports []imap.Report, maxReportSize int64, store *storage.Storage, m *metrics.Metrics) (int, []uint32) {
 	processed := 0
 	var failed []uint32
 	for _, report := range reports {
@@ -344,7 +346,7 @@ func processReports(reports []imap.Report, store *storage.Storage, m *metrics.Me
 				m.AttachmentsTotal.Inc()
 			}
 
-			feedback, err := parser.ParseReport(attachment.Data)
+			feedback, err := parser.ParseReportWithMaxSize(attachment.Data, maxReportSize)
 			if err != nil {
 				log.Warn().Err(err).
 					Str("filename", attachment.Filename).

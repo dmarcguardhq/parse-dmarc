@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/dmarcguardhq/parse-dmarc/internal/config"
 	"github.com/emersion/go-imap"
@@ -21,6 +22,7 @@ import (
 type Client struct {
 	config *config.IMAPConfig
 	client *client.Client
+	conn   *idleConn
 	log    *zerolog.Logger
 }
 
@@ -55,24 +57,48 @@ func (c *Client) tlsConfig() (*tls.Config, error) {
 	return cfg, nil
 }
 
+func (c *Client) timeout() time.Duration {
+	if c.config.TimeoutSeconds > 0 {
+		return time.Duration(c.config.TimeoutSeconds) * time.Second
+	}
+	return DefaultTimeout
+}
+
 // dial opens the connection: implicit TLS, plaintext upgraded via STARTTLS, or
-// plaintext. StartTLS wins over UseTLS since UseTLS defaults to true.
-func (c *Client) dial(addr string, tlsCfg *tls.Config) (*client.Client, error) {
+// plaintext. StartTLS wins over UseTLS since UseTLS defaults to true. The
+// connection comes back armed, and the caller disarms it after logging in.
+// Every later exchange arms it again, so a server that stops answering ends
+// the fetch instead of hanging it.
+func (c *Client) dial(addr string, tlsCfg *tls.Config) (*client.Client, *idleConn, error) {
+	dialer := &idleDialer{timeout: c.timeout()}
+
+	var (
+		imapClient *client.Client
+		err        error
+	)
 	if c.config.UseTLS && !c.config.StartTLS {
-		return client.DialTLS(addr, tlsCfg)
+		imapClient, err = client.DialWithDialerTLS(dialer, addr, tlsCfg)
+	} else {
+		imapClient, err = client.DialWithDialer(dialer, addr)
+	}
+	if err != nil {
+		// go-imap drops the connection without closing it when the
+		// greeting fails.
+		if dialer.conn != nil {
+			_ = dialer.conn.Close()
+		}
+		return nil, nil, err
 	}
 
-	imapClient, err := client.Dial(addr)
-	if err != nil || !c.config.StartTLS {
-		return imapClient, err
+	if c.config.StartTLS {
+		if err := imapClient.StartTLS(tlsCfg); err != nil {
+			_ = imapClient.Logout()
+			_ = dialer.conn.Close()
+			return nil, nil, fmt.Errorf("starttls: %w", err)
+		}
 	}
 
-	if err := imapClient.StartTLS(tlsCfg); err != nil {
-		_ = imapClient.Logout()
-		return nil, fmt.Errorf("starttls: %w", err)
-	}
-
-	return imapClient, nil
+	return imapClient, dialer.conn, nil
 }
 
 // Connect establishes connection to IMAP server
@@ -85,17 +111,20 @@ func (c *Client) Connect() error {
 		return err
 	}
 
-	imapClient, err := c.dial(addr, tlsCfg)
+	imapClient, conn, err := c.dial(addr, tlsCfg)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
 
 	c.client = imapClient
+	c.conn = conn
 	c.log.Info().Str("addr", addr).Msg("connected")
 
-	// Login
-	if err := c.client.Login(c.config.Username, c.config.Password); err != nil {
-		_ = c.client.Logout()
+	// Login, still under the deadline the dial armed
+	err = c.client.Login(c.config.Username, c.config.Password)
+	c.conn.disarm()
+	if err != nil {
+		_ = c.Disconnect()
 		return fmt.Errorf("login failed: %w", err)
 	}
 
@@ -105,10 +134,15 @@ func (c *Client) Connect() error {
 
 // Disconnect closes the IMAP connection
 func (c *Client) Disconnect() error {
-	if c.client != nil {
-		return c.client.Logout()
+	if c.client == nil {
+		return nil
 	}
-	return nil
+	c.conn.arm()
+	err := c.client.Logout()
+	// go-imap leaves the connection open when its reader stopped on an
+	// error, the idle timeout included.
+	_ = c.conn.Close()
+	return err
 }
 
 // Report represents a DMARC report email
@@ -144,6 +178,9 @@ type FetchResult struct {
 
 // FetchDMARCReports fetches DMARC reports from the mailbox
 func (c *Client) FetchDMARCReports() (*FetchResult, error) {
+	c.conn.arm()
+	defer c.conn.disarm()
+
 	// Select mailbox
 	mbox, err := c.client.Select(c.config.Mailbox, false)
 	if err != nil {
@@ -241,6 +278,9 @@ func (c *Client) MarkAsSeen(messageIDs []uint32) error {
 		return nil
 	}
 
+	c.conn.arm()
+	defer c.conn.disarm()
+
 	seqSet := new(imap.SeqSet)
 	seqSet.AddNum(messageIDs...)
 
@@ -255,6 +295,9 @@ func (c *Client) MoveMessages(messageIDs []uint32, destMailbox string) error {
 	if len(messageIDs) == 0 {
 		return nil
 	}
+
+	c.conn.arm()
+	defer c.conn.disarm()
 
 	// Ensure destination mailbox exists (ignore error if it already exists)
 	if err := c.client.Create(destMailbox); err != nil {

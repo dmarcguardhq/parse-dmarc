@@ -37,7 +37,7 @@ Parse DMARC is built and maintained by the team behind [DMARCguard](https://dmar
 When your DMARC record carries a `rua=` address, mail receivers such as Google, Microsoft and Yahoo send you aggregate reports: gzip or zip XML attachments, usually once a day, listing every IP that sent mail as your domain and whether SPF and DKIM passed ([RFC 7489 section 7.2](https://www.rfc-editor.org/rfc/rfc7489#section-7.2), carried forward by [RFC 9990](https://www.rfc-editor.org/rfc/rfc9990)). Nobody reads those by hand. Parse DMARC does:
 
 - Fetches reports over IMAP from any mailbox, or from a local Maildir when the mail server is on the same host (`MAILDIR_PATH`, see [Configuration](#configuration)). Reports that Exchange or Outlook forward as `message/rfc822` attachments are unwrapped too.
-- Parses gzip, zip and raw XML, with a 16 MB decompression cap per report.
+- Parses gzip, zip and raw XML, with a 16 MB decompression cap per report (`MAX_REPORT_SIZE_MB`).
 - Stores everything in one SQLite file. No database server, no JVM.
 - Shows pass rate, message volume and top sending sources, and opens any report down to its raw records.
 - Generates your `_dmarc` TXT record from a form.
@@ -145,16 +145,21 @@ Every setting in this table is an environment variable or a key in `config.json`
 | Skip certificate verification   | `IMAP_TLS_SKIP_VERIFY`           | `false`                                                      |
 | Mark fetched mail as seen       | `IMAP_MARK_AS_SEEN`              | `true`                                                       |
 | Move processed mail to          | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
+| IMAP idle timeout, seconds      | `IMAP_TIMEOUT_SECONDS`           | `60`                                                         |
 | Maildir intake instead of IMAP  | `MAILDIR_PATH`                   | unset                                                        |
 | Maildir deadletter mailbox      | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
 | Database file                   | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
 | HTTP listen                     | `SERVER_HOST`, `SERVER_PORT`     | `127.0.0.1`, `8080`, `0.0.0.0` in Docker                     |
+| Origins that may call the API   | `CORS_ALLOWED_ORIGINS`           | unset: no CORS headers                                       |
 | Seconds between fetches         | `FETCH_INTERVAL`                 | `300`                                                        |
 | Seconds to drain on shutdown    | `SHUTDOWN_TIMEOUT_SECONDS`       | `10`                                                         |
+| Largest report, in MB           | `MAX_REPORT_SIZE_MB`             | `16`                                                         |
 | Log level                       | `LOG_LEVEL`                      | `info`                                                       |
 | Log format: `console` or `json` | `LOG_FORMAT`                     | `console`                                                    |
 
 On `SIGTERM` or `SIGINT` the HTTP server stops accepting connections and gives in-flight requests `SHUTDOWN_TIMEOUT_SECONDS` to finish; only then is the database closed.
+
+A report over `MAX_REPORT_SIZE_MB`, raw or decompressed, is logged as `failed to parse report` and not stored. The cap stops a small compressed attachment from unpacking into gigabytes of memory, so raise it only as far as your largest report needs.
 
 The dashboard listens on loopback unless `SERVER_HOST` says otherwise. Set `SERVER_HOST=0.0.0.0` to reach it from another host; the container images already do, since Docker forwards the port to the container's interface rather than its loopback. A `server.host` in the config file overrides `SERVER_HOST`, which is why the sample config leaves the key out.
 
@@ -163,6 +168,8 @@ Providers: Gmail is `imap.gmail.com` on 993 with an App Password. Microsoft 365 
 Note: If using Gmail, to have processed messages moved to the trash, set the `IMAP_PROCESSED_MAILBOX` environment variable to `[Gmail]/Trash`.
 
 An IMAP server whose certificate comes from your own CA fails with `x509: certificate signed by unknown authority`. Mount the CA bundle and point `IMAP_TLS_CA_FILE` at it; verification stays on. `IMAP_TLS_SKIP_VERIFY=true` also connects and is the last resort, because the session can then be intercepted. `IMAP_STARTTLS=true` dials plaintext, usually port 143, and upgrades; it takes precedence over `IMAP_USE_TLS`. Turning TLS off entirely is plaintext IMAP, and most servers refuse `LOGIN` on it.
+
+`IMAP_TIMEOUT_SECONDS` is how long the client waits for the server to send or accept anything while it connects or runs a command. A large backlog keeps downloading for as long as data arrives; a server that goes quiet ends that fetch with an error, and the next fetch runs at the following interval.
 
 On a host that already receives the reports, point `MAILDIR_PATH` at the Maildir (for example `/var/mail/dmarc/Maildir`) and no IMAP settings are needed: every fetch reads `<MAILDIR_PATH>/new` and moves each message to `<MAILDIR_PATH>/cur` once it has been parsed. The messages are read as whole emails, exactly as Postfix or Courier deliver them. A message no report can be read from, or whose report does not parse, is moved to `<MAILDIR_PATH>/DEADLETTER` (`IMAP_DEADLETTER_BOX`) instead, so an operator sees what the parser dropped.
 
@@ -181,7 +188,7 @@ On a host that already receives the reports, point `MAILDIR_PATH` at the Maildir
 
 `parse-dmarc --mcp` exposes the same data to an AI assistant over the Model Context Protocol: nine tools, from `get_statistics` to `parse_dmarc_report`, over stdio or HTTP with optional OAuth2. Setup and the tool list are in [docs/MCP.md](docs/MCP.md).
 
-The HTTP API behind the dashboard is five `GET` routes: `/api/statistics`, `/api/reports`, `/api/reports/{id}`, `/api/top-sources` and `/api/version`. None of them has authentication, so keep the port behind your reverse proxy or VPN. `/healthz` answers 200 while the process serves HTTP and `/readyz` 200 while the database answers too (503 otherwise), for liveness and readiness probes.
+The HTTP API behind the dashboard is five `GET` routes: `/api/statistics`, `/api/reports`, `/api/reports/{id}`, `/api/top-sources` and `/api/version`. None of them has authentication, so keep the port behind your reverse proxy or VPN. `/healthz` answers 200 while the process serves HTTP and `/readyz` 200 while the database answers too (503 otherwise), for liveness and readiness probes. The API sends no CORS headers unless `CORS_ALLOWED_ORIGINS` lists the origins allowed to read it from another origin (comma-separated, or `*`): set it to the dashboard's origin when its settings point it at an API on another host.
 
 To serve the dashboard under a path such as `https://example.com/dmarc/`, have the proxy strip the prefix before forwarding, for example nginx's `location /dmarc/ { proxy_pass http://127.0.0.1:8080/; }` ([full example](contrib/nginx/default.conf)). The dashboard loads its assets and API relative to the page, so it needs no setting of its own.
 

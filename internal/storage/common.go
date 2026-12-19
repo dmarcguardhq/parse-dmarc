@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -13,6 +15,9 @@ import (
 
 type Storage struct {
 	db *sql.DB
+
+	rebuiltReports bool
+	schemaLeftAsIs bool
 }
 
 type ReportSummary struct {
@@ -125,8 +130,16 @@ func (s *Storage) SaveReport(feedback *parser.Feedback) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	isStored, err := isReportStored(tx, feedback)
+	if err != nil {
+		return fmt.Errorf("look up stored report: %w", err)
+	}
+	if isStored {
+		return nil
+	}
+
 	result, err := tx.Exec(`
-		INSERT OR IGNORE INTO reports (
+		INSERT INTO reports (
 			report_id, org_name, email, domain,
 			date_begin, date_end, created_at,
 			policy_p, policy_sp, policy_pct,
@@ -156,11 +169,6 @@ func (s *Storage) SaveReport(feedback *parser.Feedback) error {
 	reportID, err := result.LastInsertId()
 	if err != nil {
 		return fmt.Errorf("get last insert ID: %w", err)
-	}
-
-	rowsAffected, _ := result.RowsAffected()
-	if rowsAffected == 0 {
-		return nil
 	}
 
 	for _, record := range feedback.Records {
@@ -197,6 +205,120 @@ func (s *Storage) SaveReport(feedback *parser.Feedback) error {
 	}
 
 	return nil
+}
+
+// isReportStored tells whether the database already holds this report. The
+// report_id does not settle it: many reporters build the ID from the domain
+// and the dates, so several organizations, or several servers of one, send
+// different reports under the same ID. The records are compared as well.
+func isReportStored(tx *sql.Tx, feedback *parser.Feedback) (bool, error) {
+	storedIDs, err := reportIDsWithSameMetadata(tx, feedback)
+	if err != nil {
+		return false, err
+	}
+
+	newRecordKeys := sortedRecordKeys(feedback.Records)
+	for _, storedID := range storedIDs {
+		storedRecords, err := recordsOfReport(tx, storedID)
+		if err != nil {
+			return false, err
+		}
+		if slices.Equal(sortedRecordKeys(storedRecords), newRecordKeys) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// reportIDsWithSameMetadata returns the row IDs of the stored reports with the
+// same report_id, reporter, policy domain and dates.
+func reportIDsWithSameMetadata(tx *sql.Tx, feedback *parser.Feedback) ([]int64, error) {
+	rows, err := tx.Query(`
+		SELECT id FROM reports
+		WHERE report_id = ? AND org_name = ? AND email = ?
+		  AND domain = ? COLLATE NOCASE
+		  AND date_begin = ? AND date_end = ?
+	`,
+		feedback.ReportMetadata.ReportID,
+		feedback.ReportMetadata.OrgName,
+		feedback.ReportMetadata.Email,
+		feedback.PolicyPublished.Domain,
+		feedback.ReportMetadata.DateRange.Begin,
+		feedback.ReportMetadata.DateRange.End,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query reports with the same metadata: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan report ID: %w", err)
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
+}
+
+// recordsOfReport returns the stored records of one report, with the fields
+// recordKey reads.
+func recordsOfReport(tx *sql.Tx, reportID int64) ([]parser.Record, error) {
+	rows, err := tx.Query(`
+		SELECT source_ip, count, disposition, dkim_result, spf_result, header_from, envelope_from
+		FROM records
+		WHERE report_id = ?
+	`, reportID)
+	if err != nil {
+		return nil, fmt.Errorf("query records of report %d: %w", reportID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var records []parser.Record
+	for rows.Next() {
+		var record parser.Record
+		if err := rows.Scan(
+			&record.Row.SourceIP,
+			&record.Row.Count,
+			&record.Row.PolicyEvaluated.Disposition,
+			&record.Row.PolicyEvaluated.DKIM,
+			&record.Row.PolicyEvaluated.SPF,
+			&record.Identifiers.HeaderFrom,
+			&record.Identifiers.EnvelopeFrom,
+		); err != nil {
+			return nil, fmt.Errorf("scan record of report %d: %w", reportID, err)
+		}
+		records = append(records, record)
+	}
+
+	return records, rows.Err()
+}
+
+// sortedRecordKeys returns the key of every record, in an order that does not
+// depend on the order of the records.
+func sortedRecordKeys(records []parser.Record) []string {
+	keys := make([]string, 0, len(records))
+	for _, record := range records {
+		keys = append(keys, recordKey(record))
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// recordKey joins the fields that tell two records apart, in lower case.
+func recordKey(record parser.Record) string {
+	return strings.ToLower(fmt.Sprintf("%q %d %q %q %q %q %q",
+		record.Row.SourceIP,
+		record.Row.Count,
+		record.Row.PolicyEvaluated.Disposition,
+		record.Row.PolicyEvaluated.DKIM,
+		record.Row.PolicyEvaluated.SPF,
+		record.Identifiers.HeaderFrom,
+		record.Identifiers.EnvelopeFrom,
+	))
 }
 
 // MaxReportLimit caps the page size GetReports callers may ask for, so one

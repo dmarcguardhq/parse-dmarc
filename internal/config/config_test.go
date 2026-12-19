@@ -116,3 +116,23 @@ func TestGenerateSampleLeavesHostToTheEnvironment(t *testing.T) {
 		t.Fatalf("want SERVER_HOST to reach the generated sample, got %q", cfg.Server.Host)
 	}
 }
+
+// The sample leaves imap.timeout_seconds out for the same reason: a zero in
+// the file would beat IMAP_TIMEOUT_SECONDS in silence.
+func TestGenerateSampleLeavesIMAPTimeoutToTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := GenerateSample(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DATABASE_PATH", filepath.Join(dir, "db.sqlite"))
+	t.Setenv("IMAP_TIMEOUT_SECONDS", "120")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IMAP.TimeoutSeconds != 120 {
+		t.Fatalf("want IMAP_TIMEOUT_SECONDS to reach the generated sample, got %d", cfg.IMAP.TimeoutSeconds)
+	}
+}

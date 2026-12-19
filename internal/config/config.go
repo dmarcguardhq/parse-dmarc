@@ -52,7 +52,7 @@ type IMAPConfig struct {
 	// TimeoutSeconds is how long the connection waits on the server, while
 	// connecting or running a command, before it gives up. It is an idle
 	// timeout: a fetch that keeps receiving data runs as long as it needs.
-	TimeoutSeconds int `json:"timeout_seconds" env:"IMAP_TIMEOUT_SECONDS" envDefault:"60"`
+	TimeoutSeconds int `json:"timeout_seconds,omitempty" env:"IMAP_TIMEOUT_SECONDS" envDefault:"60"`
 
 	MarkAsSeen       bool   `json:"mark_as_seen" env:"IMAP_MARK_AS_SEEN" envDefault:"true"`
 	ProcessedMailbox string `json:"processed_mailbox" env:"IMAP_PROCESSED_MAILBOX"`

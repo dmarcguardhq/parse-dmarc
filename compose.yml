@@ -17,7 +17,7 @@ services:
   # fetch + parse pipeline. User dmarc:dev, INBOX served from the seeded
   # volume. Reachable from the host on localhost:11143.
   dovecot:
-    image: dovecot/dovecot:2.4.5@sha256:a2e908c9a93698f3923104ea5be7f4beacde9586242aff5d8059599d0042c62a
+    image: dovecot/dovecot:2.4.5@sha256:2564985c2ab4ed7e6390256ce6ecbe771c9a346241bc9e56f7d10585c7b51aa4
     depends_on:
       dovecot-init:
         condition: service_completed_successfully

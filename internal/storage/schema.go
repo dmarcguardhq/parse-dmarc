@@ -44,8 +44,19 @@ const schema = `
 	CREATE INDEX IF NOT EXISTS idx_records_source_ip ON records(source_ip);
 	`
 
-// init creates the tables and indexes that are missing.
+// init creates the tables and indexes that are missing. A database the
+// process cannot write keeps the schema it has: --serve-only and the MCP
+// server only read it.
 func (s *Storage) init() error {
+	err := s.migrate()
+	if isReadOnly(err) && s.hasReportsTable() {
+		s.schemaLeftAsIs = true
+		return nil
+	}
+	return err
+}
+
+func (s *Storage) migrate() error {
 	if err := s.removeUniqueReportID(); err != nil {
 		return fmt.Errorf("remove the unique constraint on report_id: %w", err)
 	}
@@ -56,6 +67,20 @@ func (s *Storage) init() error {
 
 	return nil
 }
+
+func (s *Storage) hasReportsTable() bool {
+	var tables int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'reports'`).Scan(&tables)
+	return err == nil && tables > 0
+}
+
+// RebuiltReports tells whether opening the database rebuilt its reports
+// table to remove the unique constraint on report_id.
+func (s *Storage) RebuiltReports() bool { return s.rebuiltReports }
+
+// SchemaLeftAsIs tells whether the database could not be written when it was
+// opened, so its tables and indexes are those of the release that created it.
+func (s *Storage) SchemaLeftAsIs() bool { return s.schemaLeftAsIs }
 
 // removeUniqueReportID rebuilds the reports table of a database created when
 // report_id was unique. SQLite cannot drop a column constraint in place. The
@@ -88,5 +113,6 @@ func (s *Storage) removeUniqueReportID() error {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 
+	s.rebuiltReports = true
 	return nil
 }

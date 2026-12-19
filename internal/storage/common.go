@@ -15,6 +15,9 @@ import (
 
 type Storage struct {
 	db *sql.DB
+
+	rebuiltReports bool
+	schemaLeftAsIs bool
 }
 
 type ReportSummary struct {

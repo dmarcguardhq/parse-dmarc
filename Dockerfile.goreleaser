@@ -1,7 +1,14 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# The data dir is copied as an entry of /rootfs: BuildKit applies --chmod to
+# copied entries, not to a destination directory it creates for a COPY of one
+# directory, and the volume is created from this directory's mode.
+FROM --platform=$BUILDPLATFORM busybox:stable@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 AS data
+RUN mkdir -p /rootfs/data
+
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG TARGETPLATFORM
 
+COPY --from=data --chmod=0777 /rootfs/ /
 VOLUME /data
 ENV PARSE_DMARC_CONFIG=/app/config.json \
     DATABASE_PATH=/data/parse-dmarc.db \

@@ -65,3 +65,7 @@ db.sqlite*
 *~
 .direnv
 /.parse-dmarc
+
+# Directory images (bun run store)
+/store/
+/test-results/

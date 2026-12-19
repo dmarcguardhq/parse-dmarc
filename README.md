@@ -37,7 +37,7 @@ Parse DMARC is built and maintained by the team behind [DMARCguard](https://dmar
 When your DMARC record carries a `rua=` address, mail receivers such as Google, Microsoft and Yahoo send you aggregate reports: gzip or zip XML attachments, usually once a day, listing every IP that sent mail as your domain and whether SPF and DKIM passed ([RFC 7489 section 7.2](https://www.rfc-editor.org/rfc/rfc7489#section-7.2), carried forward by [RFC 9990](https://www.rfc-editor.org/rfc/rfc9990)). Nobody reads those by hand. Parse DMARC does:
 
 - Fetches reports over IMAP from any mailbox, or from a local Maildir when the mail server is on the same host (`MAILDIR_PATH`, see [Configuration](#configuration)). Reports that Exchange or Outlook forward as `message/rfc822` attachments are unwrapped too.
-- Parses gzip, zip and raw XML, with a 16 MB decompression cap per report.
+- Parses gzip, zip and raw XML, with a 16 MB decompression cap per report (`MAX_REPORT_SIZE_MB`).
 - Stores everything in one SQLite file. No database server, no JVM.
 - Shows pass rate, message volume and top sending sources, and opens any report down to its raw records.
 - Generates your `_dmarc` TXT record from a form.
@@ -144,10 +144,13 @@ Every setting in this table is an environment variable or a key in `config.json`
 | Origins that may call the API   | `CORS_ALLOWED_ORIGINS`           | unset: no CORS headers                                       |
 | Seconds between fetches         | `FETCH_INTERVAL`                 | `300`                                                        |
 | Seconds to drain on shutdown    | `SHUTDOWN_TIMEOUT_SECONDS`       | `10`                                                         |
+| Largest report, in MB           | `MAX_REPORT_SIZE_MB`             | `16`                                                         |
 | Log level                       | `LOG_LEVEL`                      | `info`                                                       |
 | Log format: `console` or `json` | `LOG_FORMAT`                     | `console`                                                    |
 
 On `SIGTERM` or `SIGINT` the HTTP server stops accepting connections and gives in-flight requests `SHUTDOWN_TIMEOUT_SECONDS` to finish; only then is the database closed.
+
+A report over `MAX_REPORT_SIZE_MB`, raw or decompressed, is logged as `failed to parse report` and not stored. The cap stops a small compressed attachment from unpacking into gigabytes of memory, so raise it only as far as your largest report needs.
 
 The dashboard listens on loopback unless `SERVER_HOST` says otherwise. Set `SERVER_HOST=0.0.0.0` to reach it from another host; the container images already do, since Docker forwards the port to the container's interface rather than its loopback. A `server.host` in the config file overrides `SERVER_HOST`, which is why the sample config leaves the key out.
 

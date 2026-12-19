@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dmarcguardhq/parse-dmarc/internal/config"
@@ -30,6 +31,23 @@ func maildirMessage(name, content string) string {
 			"Content-Disposition: attachment; filename=\"" + name + "\"\r\n\r\n" + content + "\r\n"
 	}
 	return msg + "--b--\r\n"
+}
+
+// reportXMLLargerThan returns a report of more than size bytes, made of
+// copies of goodReportXML's record.
+func reportXMLLargerThan(size int) string {
+	const record = `<record><row><source_ip>192.0.2.1</source_ip><count>1</count><policy_evaluated>` +
+		`<disposition>none</disposition></policy_evaluated></row><identifiers><header_from>example.com` +
+		`</header_from></identifiers></record>` + "\r\n"
+	var report strings.Builder
+	report.WriteString(`<?xml version="1.0"?><feedback><report_metadata><org_name>google.com</org_name>` +
+		`<report_id>1</report_id><date_range><begin>1609459200</begin><end>1609545600</end></date_range>` +
+		`</report_metadata><policy_published><domain>example.com</domain><p>none</p></policy_published>` + "\r\n")
+	for report.Len() <= size {
+		report.WriteString(record)
+	}
+	report.WriteString(`</feedback>`)
+	return report.String()
 }
 
 func newTestMaildir(t *testing.T, files map[string]string) string {
@@ -87,5 +105,54 @@ func TestFetchMaildirReportsDeadlettersUnreadableMessage(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "DEADLETTER", name)); err != nil {
 			t.Errorf("want %s in the deadletter mailbox, not dropped: %v", name, err)
 		}
+	}
+}
+
+// MAX_REPORT_SIZE_MB reaches the parser on a fetch: a report of just over
+// 1 MB goes to the deadletter mailbox under a 1 MB cap, and into the store
+// under a 2 MB cap.
+func TestFetchMaildirReportsAppliesMaxReportSize(t *testing.T) {
+	log = logger.NewLogger("error", false)
+	report := reportXMLLargerThan(1024 * 1024)
+
+	cases := map[string]struct {
+		maxReportSizeMB int
+		wantMessagePath string
+		wantReportCount int
+	}{
+		"1 MB cap": {1, filepath.Join("DEADLETTER", "1.large:2,S"), 0},
+		"2 MB cap": {2, filepath.Join("cur", "1.large:2,S"), 1},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := newTestMaildir(t, map[string]string{
+				"1.large": maildirMessage("google.com!example.com!1609459200.xml", report),
+			})
+
+			store, err := storage.NewStorage(filepath.Join(t.TempDir(), "db.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = store.Close() }()
+
+			cfg := &config.Config{
+				Maildir:         config.MaildirConfig{Path: dir, DeadletterMailbox: "DEADLETTER"},
+				MaxReportSizeMB: tc.maxReportSizeMB,
+			}
+			if err := fetchMaildirReports(cfg, store, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := os.Stat(filepath.Join(dir, tc.wantMessagePath)); err != nil {
+				t.Errorf("want the message at %s: %v", tc.wantMessagePath, err)
+			}
+			stats, err := store.GetStatistics()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.TotalReports != tc.wantReportCount {
+				t.Errorf("want %d reports stored, got %d", tc.wantReportCount, stats.TotalReports)
+			}
+		})
 	}
 }

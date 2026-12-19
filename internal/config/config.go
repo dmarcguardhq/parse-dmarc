@@ -28,6 +28,9 @@ type Config struct {
 	Maildir     MaildirConfig  `json:"maildir"`
 	Database    DatabaseConfig `json:"database"`
 	Server      ServerConfig   `json:"server"`
+	// MaxReportSizeMB caps one report, raw or decompressed, in MB of
+	// 1024 * 1024 bytes.
+	MaxReportSizeMB int `json:"max_report_size_mb,omitempty" env:"MAX_REPORT_SIZE_MB" envDefault:"16"`
 }
 
 // IMAPConfig holds IMAP server configuration
@@ -166,8 +169,16 @@ func Load(path string) (*Config, error) {
 	if cfg.Server.Host == "" {
 		cfg.Server.Host = DefaultServerHost
 	}
+	if cfg.MaxReportSizeMB <= 0 {
+		cfg.MaxReportSizeMB = 16
+	}
 
 	return &cfg, nil
+}
+
+// MaxReportSizeBytes returns the report size cap, MaxReportSizeMB, in bytes.
+func (c *Config) MaxReportSizeBytes() int64 {
+	return int64(c.MaxReportSizeMB) * 1024 * 1024
 }
 
 // Validate checks that all required configuration values are set.

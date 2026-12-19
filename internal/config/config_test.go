@@ -116,3 +116,23 @@ func TestGenerateSampleLeavesHostToTheEnvironment(t *testing.T) {
 		t.Fatalf("want SERVER_HOST to reach the generated sample, got %q", cfg.Server.Host)
 	}
 }
+
+// The sample leaves server.cors_allowed_origins out for the same reason: an
+// empty string in the file would beat CORS_ALLOWED_ORIGINS in silence.
+func TestGenerateSampleLeavesCORSOriginsToTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := GenerateSample(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DATABASE_PATH", filepath.Join(dir, "db.sqlite"))
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://dash.example.com")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.CORSAllowedOrigins != "https://dash.example.com" {
+		t.Fatalf("want CORS_ALLOWED_ORIGINS to reach the generated sample, got %q", cfg.Server.CORSAllowedOrigins)
+	}
+}

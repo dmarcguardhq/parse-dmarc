@@ -84,7 +84,7 @@ type ServerConfig struct {
 	ShutdownTimeoutSeconds int `json:"shutdown_timeout_seconds" env:"SHUTDOWN_TIMEOUT_SECONDS" envDefault:"10"`
 	// CORSAllowedOrigins lists the origins (comma-separated, or "*") that may
 	// read the API from another origin. Empty sends no CORS headers.
-	CORSAllowedOrigins string `json:"cors_allowed_origins" env:"CORS_ALLOWED_ORIGINS"`
+	CORSAllowedOrigins string `json:"cors_allowed_origins,omitempty" env:"CORS_ALLOWED_ORIGINS"`
 	Port               int    `json:"port" env:"SERVER_PORT" envDefault:"8080"`
 	// Host is omitted from a sample config on purpose: the JSON file overrides
 	// the environment, so pinning it there would silently beat SERVER_HOST.

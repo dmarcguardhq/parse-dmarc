@@ -218,6 +218,31 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
+      # The release PR is opened with the App's token: a PR opened with the
+      # workflow's own token starts no workflows, so the required ci-gate never
+      # reports on it. Tags and releases stay on the workflow's token, so
+      # nothing that listens for them starts twice. Like the PR step, it may
+      # fail without failing the job: the tag above already happened, and the
+      # next push to main refreshes the PR.
+      - id: app
+        name: Token for the release PR
+        continue-on-error: true
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Release please (update the release PR)
+        continue-on-error: true
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+          token: ${{ steps.app.outputs.token || github.token }}
 
   build-prod:
     needs: release-please

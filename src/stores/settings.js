@@ -24,10 +24,8 @@ function getDefaultApiUrl() {
   if (import.meta.env.VITE_BASE_API_URL) {
     return import.meta.env.VITE_BASE_API_URL;
   }
-  if (import.meta.env.DEV) {
-    return "http://localhost:8080/api";
-  }
-  // Relative to the page, so a reverse proxy can serve the app under a subpath.
+  // Relative to the page, so a reverse proxy can serve the app under a subpath
+  // and the Vite dev server forwards /api to the backend on the same origin.
   return new URL("api", window.location.href).href;
 }
 

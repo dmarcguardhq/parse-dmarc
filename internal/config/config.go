@@ -28,6 +28,9 @@ type Config struct {
 	Maildir     MaildirConfig  `json:"maildir"`
 	Database    DatabaseConfig `json:"database"`
 	Server      ServerConfig   `json:"server"`
+	// MaxReportSizeMB caps one report, raw or decompressed, in MB of
+	// 1024 * 1024 bytes.
+	MaxReportSizeMB int `json:"max_report_size_mb,omitempty" env:"MAX_REPORT_SIZE_MB" envDefault:"16"`
 }
 
 // IMAPConfig holds IMAP server configuration
@@ -48,6 +51,11 @@ type IMAPConfig struct {
 	// TLSSkipVerify disables IMAP server certificate verification. Prefer
 	// TLSCAFile; this leaves the connection open to interception.
 	TLSSkipVerify bool `json:"tls_skip_verify" env:"IMAP_TLS_SKIP_VERIFY"`
+
+	// TimeoutSeconds is how long the connection waits on the server, while
+	// connecting or running a command, before it gives up. It is an idle
+	// timeout: a fetch that keeps receiving data runs as long as it needs.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty" env:"IMAP_TIMEOUT_SECONDS" envDefault:"60"`
 
 	MarkAsSeen       bool   `json:"mark_as_seen" env:"IMAP_MARK_AS_SEEN" envDefault:"true"`
 	ProcessedMailbox string `json:"processed_mailbox" env:"IMAP_PROCESSED_MAILBOX"`
@@ -82,7 +90,10 @@ type ServerConfig struct {
 	// ShutdownTimeoutSeconds bounds how long in-flight requests may finish
 	// once the process is asked to stop.
 	ShutdownTimeoutSeconds int `json:"shutdown_timeout_seconds" env:"SHUTDOWN_TIMEOUT_SECONDS" envDefault:"10"`
-	Port                   int `json:"port" env:"SERVER_PORT" envDefault:"8080"`
+	// CORSAllowedOrigins lists the origins (comma-separated, or "*") that may
+	// read the API from another origin. Empty sends no CORS headers.
+	CORSAllowedOrigins string `json:"cors_allowed_origins,omitempty" env:"CORS_ALLOWED_ORIGINS"`
+	Port               int    `json:"port" env:"SERVER_PORT" envDefault:"8080"`
 	// Host is omitted from a sample config on purpose: the JSON file overrides
 	// the environment, so pinning it there would silently beat SERVER_HOST.
 	Host string `json:"host,omitempty" env:"SERVER_HOST" envDefault:""`
@@ -163,8 +174,16 @@ func Load(path string) (*Config, error) {
 	if cfg.Server.Host == "" {
 		cfg.Server.Host = DefaultServerHost
 	}
+	if cfg.MaxReportSizeMB <= 0 {
+		cfg.MaxReportSizeMB = 16
+	}
 
 	return &cfg, nil
+}
+
+// MaxReportSizeBytes returns the report size cap, MaxReportSizeMB, in bytes.
+func (c *Config) MaxReportSizeBytes() int64 {
+	return int64(c.MaxReportSizeMB) * 1024 * 1024
 }
 
 // Validate checks that all required configuration values are set.

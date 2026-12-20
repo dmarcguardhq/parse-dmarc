@@ -57,6 +57,14 @@ func run(ctx context.Context, version, commit, date string) error {
 		return fmt.Errorf("failed to initialize storage: %w", err)
 	}
 	defer func() { _ = store.Close() }()
+	if store.RebuiltReports() {
+		log.Info().Str("database", cfg.Database.Path).
+			Msg("rebuilt the reports table once, so different reports that share a report ID are kept")
+	}
+	if store.SchemaLeftAsIs() {
+		log.Warn().Str("database", cfg.Database.Path).
+			Msg("database is not writable; its schema is left as it is and no report can be saved")
+	}
 
 	// Handle MCP mode
 	if mcpMode || mcpHTTPAddr != "" {

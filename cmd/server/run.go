@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"time"
 
@@ -225,7 +224,7 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 		m.ReportsFetched.Add(float64(len(result.Reports)))
 	}
 
-	if len(result.Reports) == 0 {
+	if len(result.MessageIDs) == 0 {
 		log.Info().Msg("no new reports found")
 		if m != nil {
 			m.RecordFetchDuration(time.Since(fetchStart))
@@ -234,20 +233,33 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 		return nil
 	}
 
-	log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-	processed, failed := processReports(result.Reports, cfg.MaxReportSizeBytes(), store, m)
+	maxSize := cfg.MaxReportSizeBytes()
+	processed, outcomes := processReports(result.Reports, maxSize, store, m)
 
-	// A message none of whose reports reached the store is neither marked
-	// seen nor moved: it stays unread in the mailbox, and the next fetch reads
-	// it again.
-	if len(failed) > 0 {
-		log.Warn().Int("count", len(failed)).Str("mailbox", cfg.IMAP.Mailbox).
-			Msg("left messages whose reports were not stored unread; the next fetch retries them")
+	var done, deadletter []uint32
+	for _, uid := range result.MessageIDs {
+		counts, hasReports := outcomes[uid]
+		switch {
+		case hasReports && counts.parsed == 0:
+			deadletter = append(deadletter, uid)
+		case counts.stored < counts.parsed:
+			// Retry the whole message. SaveReport skips reports already stored.
+			continue
+		default:
+			done = append(done, uid)
+		}
 	}
-	done := slices.DeleteFunc(slices.Clone(result.MessageIDs), func(uid uint32) bool {
-		excluded := slices.Contains(failed, uid)
-		return excluded
-	})
+
+	if len(deadletter) > 0 {
+		// Both intakes share the existing IMAP_DEADLETTER_BOX setting.
+		mailbox := cfg.Maildir.DeadletterMailbox
+		err = client.MoveMessages(deadletter, mailbox)
+		if err != nil {
+			log.Error().Err(err).Str("mailbox", mailbox).Msg("failed to move messages to deadletter mailbox")
+		} else {
+			log.Info().Int("count", len(deadletter)).Str("mailbox", mailbox).Msg("moved messages to deadletter mailbox")
+		}
+	}
 
 	// Post-processing: mark as seen and/or move messages
 	if len(done) > 0 {
@@ -309,19 +321,20 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 		m.ReportsFetched.Add(float64(len(result.Reports)))
 	}
 
-	processed := 0
-	var failed []uint32
-	if len(result.Reports) > 0 {
-		log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-		processed, failed = processReports(result.Reports, cfg.MaxReportSizeBytes(), store, m)
-	} else {
-		log.Info().Msg("no new reports found")
-	}
+	maxSize := cfg.MaxReportSizeBytes()
+	processed, outcomes := processReports(result.Reports, maxSize, store, m)
 
-	// Messages that carried no report at all, and messages whose report did
-	// not parse or store, go to the deadletter mailbox: the operator sees
-	// them there instead of them passing as processed.
-	deadletter := append(result.DeadletterIDs, failed...)
+	// Maildir has no unread flag. Both kinds of failure leave new/ for
+	// the deadletter mailbox, along with mail that carried no report.
+	deadletter := result.DeadletterIDs
+	var remaining []uint32
+	for _, id := range result.MessageIDs {
+		if outcomes[id].stored == 0 {
+			deadletter = append(deadletter, id)
+			continue
+		}
+		remaining = append(remaining, id)
+	}
 	if len(deadletter) > 0 {
 		err = client.MoveToDeadletter(deadletter)
 		if err != nil {
@@ -331,13 +344,6 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 		}
 	}
 
-	// Every other message read in this cycle leaves new/: a Maildir has no
-	// unseen flag, so a message left there is read again on every following
-	// cycle.
-	remaining := slices.DeleteFunc(slices.Clone(result.MessageIDs), func(id uint32) bool {
-		excluded := slices.Contains(deadletter, id)
-		return excluded
-	})
 	if len(remaining) > 0 {
 		err = client.MoveToCur(remaining)
 		if err != nil {
@@ -356,16 +362,23 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 	return nil
 }
 
-// processReports parses and stores the report attachments of one batch,
-// rejecting a report over maxReportSize bytes. It returns how many reports
-// were saved, and the IDs of the messages that reached the store with
-// nothing, so the caller can flag them to the operator.
-func processReports(reports []imap.Report, maxReportSize int64, store *storage.Storage, m *metrics.Metrics) (int, []uint32) {
-	processed := 0
-	var failed []uint32
-	for _, report := range reports {
-		before := processed
+type reportCounts struct {
+	parsed int
+	stored int
+}
 
+// processReports returns the number of reports stored and per-message counts
+// so each intake can decide what to do with a partial or failed batch.
+func processReports(reports []imap.Report, maxReportSize int64, store *storage.Storage, m *metrics.Metrics) (int, map[uint32]reportCounts) {
+	if len(reports) == 0 {
+		log.Info().Msg("no new reports found")
+		return 0, nil
+	}
+	log.Info().Int("count", len(reports)).Msg("processing reports")
+	processed := 0
+	outcomes := make(map[uint32]reportCounts, len(reports))
+	for _, report := range reports {
+		var counts reportCounts
 		for _, attachment := range report.Attachments {
 			if m != nil {
 				m.AttachmentsTotal.Inc()
@@ -383,6 +396,7 @@ func processReports(reports []imap.Report, maxReportSize int64, store *storage.S
 				}
 				continue
 			}
+			counts.parsed++
 			if m != nil {
 				m.ReportsParsed.Inc()
 			}
@@ -409,14 +423,11 @@ func processReports(reports []imap.Report, maxReportSize int64, store *storage.S
 				Str("domain", feedback.PolicyPublished.Domain).
 				Int("messages", feedback.GetTotalMessages()).
 				Msg("saved report")
-			processed++
+			counts.stored++
 		}
 
-		// Nothing in this message reached the store: no report attachment that
-		// parsed, or a save that failed.
-		if processed == before {
-			failed = append(failed, report.UID)
-		}
+		outcomes[report.UID] = counts
+		processed += counts.stored
 	}
-	return processed, failed
+	return processed, outcomes
 }

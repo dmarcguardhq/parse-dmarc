@@ -82,6 +82,75 @@ func TestServerHostFromEnv(t *testing.T) {
 	}
 }
 
+// MAX_REPORT_SIZE_MB raises or lowers the report size cap, and a value of zero
+// or less keeps the 16 MB default instead of rejecting every report.
+func TestMaxReportSizeFromEnv(t *testing.T) {
+	cases := map[string]struct {
+		envValue string
+		wantMB   int
+	}{
+		"unset":    {"", 16},
+		"raised":   {"64", 64},
+		"lowered":  {"4", 4},
+		"zero":     {"0", 16},
+		"negative": {"-8", 16},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_PATH", filepath.Join(t.TempDir(), "db.sqlite"))
+			t.Setenv("MAX_REPORT_SIZE_MB", tc.envValue)
+			if tc.envValue == "" {
+				if err := os.Unsetenv("MAX_REPORT_SIZE_MB"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cfg, err := Load(filepath.Join(t.TempDir(), "absent.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MaxReportSizeMB != tc.wantMB {
+				t.Fatalf("want %d MB, got %d", tc.wantMB, cfg.MaxReportSizeMB)
+			}
+			if wantBytes := int64(tc.wantMB) * 1024 * 1024; cfg.MaxReportSizeBytes() != wantBytes {
+				t.Fatalf("want %d bytes, got %d", wantBytes, cfg.MaxReportSizeBytes())
+			}
+		})
+	}
+}
+
+// The config file overrides MAX_REPORT_SIZE_MB like any other key, and the
+// generated sample leaves the key out so the environment still reaches it.
+func TestMaxReportSizeFromConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATABASE_PATH", filepath.Join(dir, "db.sqlite"))
+	t.Setenv("MAX_REPORT_SIZE_MB", "32")
+
+	filePath := filepath.Join(dir, "set.json")
+	if err := os.WriteFile(filePath, []byte(`{"max_report_size_mb": 64}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxReportSizeMB != 64 {
+		t.Fatalf("want the file's 64 MB over the environment's 32, got %d", cfg.MaxReportSizeMB)
+	}
+
+	samplePath := filepath.Join(dir, "sample.json")
+	if err := GenerateSample(samplePath); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(samplePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxReportSizeMB != 32 {
+		t.Fatalf("want MAX_REPORT_SIZE_MB to reach the generated sample, got %d", cfg.MaxReportSizeMB)
+	}
+}
+
 // GenerateSample writes a file an operator copies, and the file overrides the
 // environment. Pinning the address there would beat SERVER_HOST in silence, so
 // the sample leaves the key out and the default still comes from Load.
@@ -114,5 +183,45 @@ func TestGenerateSampleLeavesHostToTheEnvironment(t *testing.T) {
 	}
 	if cfg.Server.Host != "0.0.0.0" {
 		t.Fatalf("want SERVER_HOST to reach the generated sample, got %q", cfg.Server.Host)
+	}
+}
+
+// The sample leaves server.cors_allowed_origins out for the same reason: an
+// empty string in the file would beat CORS_ALLOWED_ORIGINS in silence.
+func TestGenerateSampleLeavesCORSOriginsToTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := GenerateSample(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DATABASE_PATH", filepath.Join(dir, "db.sqlite"))
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://dash.example.com")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.CORSAllowedOrigins != "https://dash.example.com" {
+		t.Fatalf("want CORS_ALLOWED_ORIGINS to reach the generated sample, got %q", cfg.Server.CORSAllowedOrigins)
+	}
+}
+
+// The sample leaves imap.timeout_seconds out for the same reason: a zero in
+// the file would beat IMAP_TIMEOUT_SECONDS in silence.
+func TestGenerateSampleLeavesIMAPTimeoutToTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := GenerateSample(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DATABASE_PATH", filepath.Join(dir, "db.sqlite"))
+	t.Setenv("IMAP_TIMEOUT_SECONDS", "120")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IMAP.TimeoutSeconds != 120 {
+		t.Fatalf("want IMAP_TIMEOUT_SECONDS to reach the generated sample, got %d", cfg.IMAP.TimeoutSeconds)
 	}
 }

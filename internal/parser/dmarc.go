@@ -5,13 +5,17 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Feedback represents the root DMARC aggregate report structure (RFC 7489)
+// Feedback represents the root DMARC aggregate report structure (RFC 7489,
+// RFC 9990). The element names match in both schemas.
 type Feedback struct {
 	XMLName         xml.Name        `xml:"feedback"`
 	Version         string          `xml:"version"`
@@ -28,12 +32,58 @@ type ReportMetadata struct {
 	ReportID         string    `xml:"report_id"`
 	DateRange        DateRange `xml:"date_range"`
 	Errors           []string  `xml:"error,omitempty"`
+	// Generator names the software that wrote the report (RFC 9990).
+	Generator string `xml:"generator,omitempty"`
 }
 
 // DateRange specifies the time range for the report
 type DateRange struct {
 	Begin int64 `xml:"begin"`
 	End   int64 `xml:"end"`
+}
+
+// UnmarshalXML reads both dates as whole seconds, also when the reporter
+// writes them with decimals ("1609459200.000000").
+func (d *DateRange) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {
+	var text struct {
+		Begin string `xml:"begin"`
+		End   string `xml:"end"`
+	}
+	if err := decoder.DecodeElement(&text, &start); err != nil {
+		return err
+	}
+
+	begin, err := parseUnixSeconds(text.Begin)
+	if err != nil {
+		return fmt.Errorf("date_range begin: %w", err)
+	}
+	end, err := parseUnixSeconds(text.End)
+	if err != nil {
+		return fmt.Errorf("date_range end: %w", err)
+	}
+
+	d.Begin, d.End = begin, end
+	return nil
+}
+
+// parseUnixSeconds reads a Unix timestamp and drops its decimals. Empty text
+// is 0, as encoding/xml reads an empty number.
+func parseUnixSeconds(text string) (int64, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, nil
+	}
+
+	seconds, err := strconv.ParseInt(text, 10, 64)
+	if err == nil {
+		return seconds, nil
+	}
+
+	decimalSeconds, decimalErr := strconv.ParseFloat(text, 64)
+	if decimalErr != nil || math.IsNaN(decimalSeconds) || math.Abs(decimalSeconds) >= math.MaxInt64 {
+		return 0, err
+	}
+	return int64(decimalSeconds), nil
 }
 
 // PolicyPublished represents the DMARC policy as published in DNS
@@ -43,8 +93,12 @@ type PolicyPublished struct {
 	ASPF   string `xml:"aspf,omitempty"`  // SPF alignment mode (r=relaxed, s=strict)
 	P      string `xml:"p"`               // Policy (none, quarantine, reject)
 	SP     string `xml:"sp,omitempty"`    // Subdomain policy
-	PCT    int    `xml:"pct,omitempty"`   // Percentage of messages to filter
+	PCT    int    `xml:"pct,omitempty"`   // Percentage of messages to filter (RFC 7489 only)
 	FO     string `xml:"fo,omitempty"`    // Failure reporting options
+	// RFC 9990 additions.
+	NP              string `xml:"np,omitempty"`               // Non-existent subdomain policy
+	DiscoveryMethod string `xml:"discovery_method,omitempty"` // psl or treewalk
+	Testing         string `xml:"testing,omitempty"`          // y: the policy is in test mode
 }
 
 // Record represents a single record in the aggregate report
@@ -98,20 +152,33 @@ type DKIMResult struct {
 
 // SPFResult represents SPF authentication result
 type SPFResult struct {
-	Domain string `xml:"domain"`
-	Scope  string `xml:"scope,omitempty"` // helo, mfrom
-	Result string `xml:"result"`          // none, neutral, pass, fail, softfail, temperror, permerror
+	Domain      string `xml:"domain"`
+	Scope       string `xml:"scope,omitempty"` // helo, mfrom
+	Result      string `xml:"result"`          // none, neutral, pass, fail, softfail, temperror, permerror
+	HumanResult string `xml:"human_result,omitempty"`
 }
 
-// ParseReport parses a DMARC aggregate report from raw data
+// ParseReport parses a DMARC aggregate report from raw data, up to
+// defaultMaxReportSize bytes.
 func ParseReport(data []byte) (*Feedback, error) {
+	return ParseReportWithMaxSize(data, defaultMaxReportSize)
+}
+
+// ParseReportWithMaxSize parses a DMARC aggregate report from raw data and
+// rejects it when it is over maxSize bytes, raw or decompressed. A maxSize of
+// zero or less means defaultMaxReportSize.
+func ParseReportWithMaxSize(data []byte, maxSize int64) (*Feedback, error) {
+	if maxSize <= 0 {
+		maxSize = defaultMaxReportSize
+	}
+
 	// A raw (uncompressed) report gets the same ceiling as a decompressed one.
-	if len(data) > maxDecompressedSize {
-		return nil, errReportTooLarge
+	if int64(len(data)) > maxSize {
+		return nil, reportTooLargeError(maxSize)
 	}
 
 	// Try to decompress if needed
-	decompressed, err := tryDecompress(data)
+	decompressed, err := tryDecompress(data, maxSize)
 	if err != nil {
 		return nil, fmt.Errorf("decompression failed: %w", err)
 	}
@@ -120,70 +187,136 @@ func ParseReport(data []byte) (*Feedback, error) {
 	if err := xml.Unmarshal(decompressed, &feedback); err != nil {
 		return nil, fmt.Errorf("XML parsing failed: %w", err)
 	}
+	feedback.normalize()
 
 	return &feedback, nil
+}
+
+// normalize evens out what reporters disagree on, so the same outcome is
+// stored and counted the same way: result words in lower case, a missing
+// org_name taken from the reporter's address.
+func (f *Feedback) normalize() {
+	md := &f.ReportMetadata
+	md.OrgName = strings.TrimSpace(md.OrgName)
+	md.ReportID = strings.TrimSpace(md.ReportID)
+	if md.OrgName == "" {
+		if _, domain, ok := strings.Cut(md.Email, "@"); ok {
+			md.OrgName = strings.ToLower(strings.TrimSpace(domain))
+		}
+	}
+
+	pp := &f.PolicyPublished
+	pp.Domain = strings.ToLower(strings.TrimSpace(pp.Domain))
+	pp.P = lowerTrim(pp.P)
+	pp.SP = lowerTrim(pp.SP)
+	pp.NP = lowerTrim(pp.NP)
+	pp.ADKIM = lowerTrim(pp.ADKIM)
+	pp.ASPF = lowerTrim(pp.ASPF)
+	pp.DiscoveryMethod = lowerTrim(pp.DiscoveryMethod)
+	pp.Testing = lowerTrim(pp.Testing)
+
+	for i := range f.Records {
+		r := &f.Records[i]
+		r.Row.SourceIP = strings.TrimSpace(r.Row.SourceIP)
+		pe := &r.Row.PolicyEvaluated
+		pe.Disposition = lowerTrim(pe.Disposition)
+		pe.DKIM = lowerTrim(pe.DKIM)
+		pe.SPF = lowerTrim(pe.SPF)
+		for j := range pe.Reason {
+			pe.Reason[j].Type = lowerTrim(pe.Reason[j].Type)
+		}
+
+		id := &r.Identifiers
+		id.HeaderFrom = strings.ToLower(strings.TrimSpace(id.HeaderFrom))
+		id.EnvelopeFrom = strings.ToLower(strings.TrimSpace(id.EnvelopeFrom))
+		id.EnvelopeTo = strings.ToLower(strings.TrimSpace(id.EnvelopeTo))
+
+		for j := range r.AuthResults.DKIM {
+			d := &r.AuthResults.DKIM[j]
+			d.Domain = strings.ToLower(strings.TrimSpace(d.Domain))
+			d.Result = lowerTrim(d.Result)
+		}
+		for j := range r.AuthResults.SPF {
+			sr := &r.AuthResults.SPF[j]
+			sr.Domain = strings.ToLower(strings.TrimSpace(sr.Domain))
+			sr.Scope = lowerTrim(sr.Scope)
+			sr.Result = lowerTrim(sr.Result)
+		}
+	}
+}
+
+func lowerTrim(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
 }
 
 // tryDecompress attempts to decompress data (gzip or zip). Detection is
 // decisive so that a valid-but-oversized member is reported as an error
 // instead of silently falling through to "return the raw bytes" (which would
 // hand a bomb to the XML parser and re-buffer it).
-func tryDecompress(data []byte) ([]byte, error) {
+func tryDecompress(data []byte, maxSize int64) ([]byte, error) {
 	// gzip mandates its magic bytes, so this check is exact.
 	if bytes.HasPrefix(data, []byte{0x1f, 0x8b}) {
-		return decompressGzip(data)
+		return decompressGzip(data, maxSize)
 	}
 
 	// Let archive/zip decide: it locates the central directory from the end,
 	// so archives with a leading stub (self-extracting) are recognised too,
 	// which a fixed "PK\x03\x04" prefix check would miss.
 	if zipReader, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err == nil {
-		return decompressZip(zipReader)
+		return decompressZip(zipReader, maxSize)
 	}
 
 	// Not compressed.
 	return data, nil
 }
 
-// maxDecompressedSize bounds a single report, raw or decompressed. DMARC
-// aggregate reports are small (usually well under a megabyte); a generous
-// 16 MB ceiling stops a malicious sender from turning a tiny gzip/zip member
-// into a multi-gigabyte allocation (a decompression bomb).
-const maxDecompressedSize = 16 * 1024 * 1024
+// defaultMaxReportSize bounds a single report, raw or decompressed, when the
+// caller sets no cap of its own. DMARC aggregate reports are small (usually
+// well under a megabyte); a generous 16 MB ceiling stops a malicious sender
+// from turning a tiny gzip/zip member into a multi-gigabyte allocation (a
+// decompression bomb).
+const defaultMaxReportSize = 16 * 1024 * 1024
 
-var errReportTooLarge = fmt.Errorf("report exceeds %d bytes", maxDecompressedSize)
+var errReportTooLarge = errors.New("report exceeds the size cap")
 
-// readAllLimited reads from r but rejects streams that exceed
-// maxDecompressedSize instead of allocating without bound. The buffer starts
-// small so normal reports don't pay for the cap; growth stops at the cap, so a
-// bomb costs at most a few times maxDecompressedSize in transient allocation.
-func readAllLimited(r io.Reader) ([]byte, error) {
+// reportTooLargeError returns errReportTooLarge with the cap the report went
+// over.
+func reportTooLargeError(maxSize int64) error {
+	return fmt.Errorf("%w of %d bytes", errReportTooLarge, maxSize)
+}
+
+// readAllLimited reads from r but rejects streams that exceed maxSize
+// instead of allocating without bound. The buffer starts small so normal
+// reports don't pay for the cap; growth stops at the cap, so a bomb costs at
+// most a few times maxSize in transient allocation.
+func readAllLimited(r io.Reader, maxSize int64) ([]byte, error) {
 	// Read one byte past the cap so we can tell "exactly at the cap" from
 	// "over the cap".
 	buf := bytes.NewBuffer(make([]byte, 0, 64*1024))
-	n, err := io.Copy(buf, io.LimitReader(r, maxDecompressedSize+1))
+	n, err := io.Copy(buf, io.LimitReader(r, maxSize+1))
 	if err != nil {
 		return nil, err
 	}
-	if n > maxDecompressedSize {
-		return nil, errReportTooLarge
+	if n > maxSize {
+		return nil, reportTooLargeError(maxSize)
 	}
 	return buf.Bytes(), nil
 }
 
-// decompressGzip decompresses gzip data
-func decompressGzip(data []byte) ([]byte, error) {
+// decompressGzip decompresses gzip data, up to maxSize bytes.
+func decompressGzip(data []byte, maxSize int64) ([]byte, error) {
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = reader.Close() }()
 
-	return readAllLimited(reader)
+	return readAllLimited(reader, maxSize)
 }
 
-// decompressZip returns the first XML member of the archive.
-func decompressZip(zipReader *zip.Reader) ([]byte, error) {
+// decompressZip returns the first XML member of the archive, up to maxSize
+// bytes.
+func decompressZip(zipReader *zip.Reader, maxSize int64) ([]byte, error) {
 	// Pick the first XML member; archives may carry directories or __MACOSX noise.
 	for _, file := range zipReader.File {
 		if file.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
@@ -192,8 +325,8 @@ func decompressZip(zipReader *zip.Reader) ([]byte, error) {
 		// Reject a member whose declared uncompressed size is already over the
 		// cap before opening it. archive/zip stops a read that exceeds the
 		// declared size with ErrFormat, so an understated header can't bypass this.
-		if file.UncompressedSize64 > maxDecompressedSize {
-			return nil, errReportTooLarge
+		if file.UncompressedSize64 > uint64(maxSize) {
+			return nil, reportTooLargeError(maxSize)
 		}
 		rc, err := file.Open()
 		if err != nil {
@@ -201,7 +334,7 @@ func decompressZip(zipReader *zip.Reader) ([]byte, error) {
 		}
 		defer func() { _ = rc.Close() }()
 
-		return readAllLimited(rc)
+		return readAllLimited(rc, maxSize)
 	}
 
 	return nil, fmt.Errorf("no XML file in zip archive")

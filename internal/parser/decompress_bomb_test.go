@@ -73,12 +73,12 @@ func zipBytes(t *testing.T, payload []byte, declaredSize int) []byte {
 // inflated from a tiny gzip/zip member, must be rejected and must not allocate
 // anywhere near the inflated size.
 func TestOversizedReportsAreRejected(t *testing.T) {
-	bomb := make([]byte, 16*maxDecompressedSize)
+	bomb := make([]byte, 16*defaultMaxReportSize)
 	cases := map[string]struct {
 		data    []byte
 		wantErr error
 	}{
-		"raw":       {make([]byte, maxDecompressedSize+1), errReportTooLarge},
+		"raw":       {make([]byte, defaultMaxReportSize+1), errReportTooLarge},
 		"gzip bomb": {gzipBytes(t, bomb), errReportTooLarge},
 		"zip bomb":  {zipBytes(t, bomb, len(bomb)), errReportTooLarge},
 		// archive/zip refuses to read past a member's declared size, so an

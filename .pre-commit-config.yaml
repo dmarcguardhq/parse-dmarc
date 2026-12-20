@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/oxc-project/mirrors-oxlint
-    rev: 50c9254f606c6121317d2290079442d162224224 # frozen: v1.92.0
+    rev: 61e91a99292f51a10d4951cf9e77b1c58925e1fb # frozen: v1.96.0
     hooks:
       - id: oxlint
         verbose: false
@@ -66,7 +66,7 @@ repos:
       - id: commitlint
         language: node
         stages: [commit-msg]
-        additional_dependencies: ["@commitlint/config-conventional@21.2.4"]
+        additional_dependencies: ["@commitlint/config-conventional@21.3.0"]
   - repo: https://github.com/dnephin/pre-commit-golang
     rev: fb24a639f7c938759fe56eeebbb7713b69d60494 # frozen: v0.5.1
     hooks:
@@ -87,7 +87,7 @@ repos:
     hooks:
       - id: actionlint
   - repo: https://github.com/reteps/dockerfmt
-    rev: d096f3231fc6eadc7009f63ee6cdc913b626e9ad # frozen: v0.6.0
+    rev: b60349d5a7f50e3cae9df1419dacaca0263147f8 # frozen: v1.0.0
     hooks:
       - id: dockerfmt
         args:

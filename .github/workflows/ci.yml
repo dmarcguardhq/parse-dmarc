@@ -118,6 +118,10 @@ jobs:
           args: release --clean --snapshot --skip=sign
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: The release image serves MCP on a fresh volume
+        run: |
+          bin=$(jq -r '[.[] | select(.type == "Binary" and .goos == "linux" and .goarch == "amd64")][0].path' .goreleaser-dist/artifacts.json)
+          scripts/smoke-release-image.sh "$bin"
 
   # The dashboard behind real nginx under /dmarc/, in headless Chrome: fails
   # when an asset or API URL stops being relative to the page.
@@ -214,6 +218,31 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
+      # The release PR is opened with the App's token: a PR opened with the
+      # workflow's own token starts no workflows, so the required ci-gate never
+      # reports on it. Tags and releases stay on the workflow's token, so
+      # nothing that listens for them starts twice. Like the PR step, it may
+      # fail without failing the job: the tag above already happened, and the
+      # next push to main refreshes the PR.
+      - id: app
+        name: Token for the release PR
+        continue-on-error: true
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Release please (update the release PR)
+        continue-on-error: true
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+          token: ${{ steps.app.outputs.token || github.token }}
 
   build-prod:
     needs: release-please
@@ -275,7 +304,11 @@ jobs:
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean --release-notes-tmpl .github/release-notes.md
+          # Without the HOMEBREW_TAP_GITHUB_TOKEN secret the release still
+          # ships; only the brew casks and the nix package are skipped.
+          args: >-
+            release --clean --release-notes-tmpl .github/release-notes.md
+            ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN == '' && '--skip=homebrew,nix' || '' }}
         env:
           BUILDKIT_MULTI_PLATFORM: "${{ vars.BUILDKIT_MULTI_PLATFORM }}"
           DISABLE_SBOM: "${{ vars.DISABLE_SBOM }}"
@@ -289,6 +322,69 @@ jobs:
         if: env.NO_DIGEST != 'false'
         with:
           subject-checksums: ./.goreleaser-dist/digest.txt
+
+  # The registry is in preview: no job needs these two and ci-gate does not
+  # list `mcp-manifest`, so an outage there never blocks a merge or a release.
+  mcp-manifest:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # renovate: github-releases=modelcontextprotocol/registry
+      MCP_PUBLISHER_VERSION: v1.8.23
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Setup Cosign CLI
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download mcp-publisher and verify its signature
+        run: scripts/install-mcp-publisher.sh
+      # Validation reads the schema from the registry, so it needs the network.
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+  publish-mcp:
+    needs: [release-please, build-prod]
+    if: needs.release-please.outputs.releases_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # renovate: github-releases=modelcontextprotocol/registry
+      MCP_PUBLISHER_VERSION: v1.8.23
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - name: Setup Cosign CLI
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download mcp-publisher and verify its signature
+        run: scripts/install-mcp-publisher.sh
+      # The registry reads server.json from the working directory and checks the
+      # image's io.modelcontextprotocol.server.name label against the entry name,
+      # so build-prod has to have pushed the image.
+      - name: Publish the registry entry
+        run: |
+          v="${TAG#v}"
+          jq --arg v "$v" '.version = $v | .packages[0].identifier = "ghcr.io/dmarcguardhq/parse-dmarc:v" + $v' server.json > server.tmp
+          mv server.tmp server.json
+          # A version the registry has is left alone: a re-run finishes.
+          name=$(jq -er .name server.json)
+          if curl -fsS -o /dev/null --max-time 10 "https://registry.modelcontextprotocol.io/v0/servers/${name//\//%2F}/versions/$v"; then
+            echo "the registry already has $v: nothing to publish"
+            exit 0
+          fi
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
 
   # deploy-grafana:
   #   needs: [release-please, build-prod]

@@ -55,19 +55,24 @@ func reportXMLLargerThan(size int) string {
 		report.WriteString(record)
 	}
 	report.WriteString(`</feedback>`)
-	return report.String()
+	xml := report.String()
+	return xml
 }
 
 func newTestMaildir(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, sub := range []string{"cur", "new", "tmp"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+		subdir := filepath.Join(dir, sub)
+		err := os.MkdirAll(subdir, 0o700)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, "new", name), []byte(content), 0o600); err != nil {
+		path := filepath.Join(dir, "new", name)
+		err := os.WriteFile(path, []byte(content), 0o600)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,7 +99,8 @@ func TestFetchMaildirReportsDeadlettersUnreadableMessage(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	cfg := &config.Config{Maildir: config.MaildirConfig{Path: dir, DeadletterMailbox: "DEADLETTER"}}
-	if err := fetchMaildirReports(cfg, store, nil); err != nil {
+	err = fetchMaildirReports(cfg, store, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,11 +112,13 @@ func TestFetchMaildirReportsDeadlettersUnreadableMessage(t *testing.T) {
 		t.Fatalf("want new/ empty after the fetch, %d left", len(newLeft))
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "cur", "1.report:2,S")); err != nil {
+	_, err = os.Stat(filepath.Join(dir, "cur", "1.report:2,S"))
+	if err != nil {
 		t.Errorf("want the parsed report in cur/: %v", err)
 	}
 	for _, name := range []string{"2.broken:2,S", "3.chatter:2,S", "4.also-bad:2,S"} {
-		if _, err := os.Stat(filepath.Join(dir, "DEADLETTER", name)); err != nil {
+		_, err = os.Stat(filepath.Join(dir, "DEADLETTER", name))
+		if err != nil {
 			t.Errorf("want %s in the deadletter mailbox, not dropped: %v", name, err)
 		}
 	}
@@ -192,7 +200,8 @@ func messageID(body []byte) string {
 		return ""
 	}
 	id, _, _ := bytes.Cut(rest, []byte(">"))
-	return string(id)
+	messageID := string(id)
+	return messageID
 }
 
 // A message whose report does not parse stays unread in the mailbox for the
@@ -286,11 +295,13 @@ func TestFetchMaildirReportsAppliesMaxReportSize(t *testing.T) {
 				Maildir:         config.MaildirConfig{Path: dir, DeadletterMailbox: "DEADLETTER"},
 				MaxReportSizeMB: tc.maxReportSizeMB,
 			}
-			if err := fetchMaildirReports(cfg, store, nil); err != nil {
+			err = fetchMaildirReports(cfg, store, nil)
+			if err != nil {
 				t.Fatal(err)
 			}
 
-			if _, err := os.Stat(filepath.Join(dir, tc.wantMessagePath)); err != nil {
+			_, err = os.Stat(filepath.Join(dir, tc.wantMessagePath))
+			if err != nil {
 				t.Errorf("want the message at %s: %v", tc.wantMessagePath, err)
 			}
 			stats, err := store.GetStatistics()

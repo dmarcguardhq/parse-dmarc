@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.8.1](https://github.com/dmarcguardhq/parse-dmarc/compare/v1.8.0...v1.8.1) (2026-12-24)
+
+
+### Build & Dependencies
+
+* **deps:** update actions/create-github-app-token action to v3.4.0 ([#291](https://github.com/dmarcguardhq/parse-dmarc/issues/291)) ([60916a3](https://github.com/dmarcguardhq/parse-dmarc/commit/60916a3985e3816485d983de6542f5726c77629d))
+* **deps:** update cachix/install-nix-action action to v32 ([#283](https://github.com/dmarcguardhq/parse-dmarc/issues/283)) ([26bdfdc](https://github.com/dmarcguardhq/parse-dmarc/commit/26bdfdcf9f31b12defefbbdd69b3bacef7d9b305))
+* **deps:** update module github.com/coreos/go-oidc/v3 to v3.22.0 ([#292](https://github.com/dmarcguardhq/parse-dmarc/issues/292)) ([6b2ff9d](https://github.com/dmarcguardhq/parse-dmarc/commit/6b2ff9dece98d18b34011703adb896c96ba6b938))
+
 ## [1.8.0](https://github.com/dmarcguardhq/parse-dmarc/compare/v1.7.3...v1.8.0) (2026-12-20)
 
 

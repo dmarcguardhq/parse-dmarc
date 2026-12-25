@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"time"
 
@@ -22,8 +21,10 @@ import (
 
 func run(ctx context.Context, version, commit, date string) error {
 	if genConfig {
-		if err := config.GenerateSample(configPath); err != nil {
-			return fmt.Errorf("failed to generate config: %w", err)
+		err := config.GenerateSample(configPath)
+		if err != nil {
+			err = fmt.Errorf("failed to generate config: %w", err)
+			return err
 		}
 		log.Info().Str("path", configPath).Msg("sample configuration written")
 		return nil
@@ -31,30 +32,38 @@ func run(ctx context.Context, version, commit, date string) error {
 
 	cfg, err := config.Load(configPath)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		err = fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 
 	// Reinitialize logger with config-derived level and format
 	log, err = logger.New(cfg.LogLevel, cfg.LogFormat, !cfg.ColoredLogs)
 	if err != nil {
-		return fmt.Errorf("configuration error: %w", err)
+		err = fmt.Errorf("configuration error: %w", err)
+		return err
 	}
 
 	// Validate required IMAP configuration when fetching is enabled
 	// (not serve-only and not MCP mode)
 	if !serveOnly && !mcpMode && mcpHTTPAddr == "" {
-		if err := cfg.Validate(); err != nil {
-			return fmt.Errorf("configuration error: %w", err)
+		err = cfg.Validate()
+		if err != nil {
+			err = fmt.Errorf("configuration error: %w", err)
+			return err
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o755); err != nil {
-		return fmt.Errorf("create database directory: %w", err)
+	databaseDir := filepath.Dir(cfg.Database.Path)
+	err = os.MkdirAll(databaseDir, 0o755)
+	if err != nil {
+		err = fmt.Errorf("create database directory: %w", err)
+		return err
 	}
 
 	store, err := storage.NewStorage(cfg.Database.Path)
 	if err != nil {
-		return fmt.Errorf("failed to initialize storage: %w", err)
+		err = fmt.Errorf("failed to initialize storage: %w", err)
+		return err
 	}
 	defer func() { _ = store.Close() }()
 	if store.RebuiltReports() {
@@ -68,7 +77,8 @@ func run(ctx context.Context, version, commit, date string) error {
 
 	// Handle MCP mode
 	if mcpMode || mcpHTTPAddr != "" {
-		return runMCPServer(ctx, store, version)
+		err = runMCPServer(ctx, store, version)
+		return err
 	}
 
 	// Initialize metrics if enabled
@@ -95,8 +105,9 @@ func run(ctx context.Context, version, commit, date string) error {
 	defer func() {
 		stop()
 		if !serverDone {
-			if err := <-serverErrChan; err != nil {
-				log.Error().Err(err).Msg("server shutdown")
+			shutdownErr := <-serverErrChan
+			if shutdownErr != nil {
+				log.Error().Err(shutdownErr).Msg("server shutdown")
 			}
 		}
 	}()
@@ -109,18 +120,21 @@ func run(ctx context.Context, version, commit, date string) error {
 		select {
 		case <-ctx.Done():
 			log.Info().Msg("shutting down")
-		case err := <-serverErrChan:
+		case err = <-serverErrChan:
 			serverDone = true
 			if err != nil {
-				return fmt.Errorf("server error: %w", err)
+				err = fmt.Errorf("server error: %w", err)
+				return err
 			}
 		}
 		return nil
 	}
 
 	if fetchOnce {
-		if err := fetchReports(cfg, store, m); err != nil {
-			return fmt.Errorf("failed to fetch reports: %w", err)
+		err = fetchReports(cfg, store, m)
+		if err != nil {
+			err = fmt.Errorf("failed to fetch reports: %w", err)
+			return err
 		}
 		server.RefreshMetrics()
 		log.Info().Msg("fetch complete")
@@ -129,7 +143,8 @@ func run(ctx context.Context, version, commit, date string) error {
 
 	log.Info().Int("interval_seconds", fetchInterval).Msg("starting continuous fetch mode")
 
-	if err := fetchReports(cfg, store, m); err != nil {
+	err = fetchReports(cfg, store, m)
+	if err != nil {
 		log.Error().Err(err).Msg("initial fetch failed")
 	}
 	server.RefreshMetrics()
@@ -140,17 +155,19 @@ func run(ctx context.Context, version, commit, date string) error {
 	for {
 		select {
 		case <-ticker.C:
-			if err := fetchReports(cfg, store, m); err != nil {
+			err = fetchReports(cfg, store, m)
+			if err != nil {
 				log.Error().Err(err).Msg("fetch failed")
 			}
 			server.RefreshMetrics()
 		case <-ctx.Done():
 			log.Info().Msg("shutting down")
 			return nil
-		case err := <-serverErrChan:
+		case err = <-serverErrChan:
 			serverDone = true
 			if err != nil {
-				return fmt.Errorf("server error: %w", err)
+				err = fmt.Errorf("server error: %w", err)
+				return err
 			}
 			return nil
 		}
@@ -161,9 +178,11 @@ func run(ctx context.Context, version, commit, date string) error {
 // names: a Maildir when MAILDIR_PATH is set, IMAP otherwise.
 func fetchReports(cfg *config.Config, store *storage.Storage, m *metrics.Metrics) error {
 	if cfg.Maildir.Path != "" {
-		return fetchMaildirReports(cfg, store, m)
+		err := fetchMaildirReports(cfg, store, m)
+		return err
 	}
-	return fetchIMAPReports(cfg, store, m)
+	err := fetchIMAPReports(cfg, store, m)
+	return err
 }
 
 func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Metrics) error {
@@ -177,12 +196,14 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 	// Create IMAP client
 	connectStart := time.Now()
 	client := imap.NewClient(&cfg.IMAP, log)
-	if err := client.Connect(); err != nil {
+	err := client.Connect()
+	if err != nil {
 		if m != nil {
 			m.RecordIMAPConnection(false, time.Since(connectStart))
 			m.FetchErrors.Inc()
 		}
-		return fmt.Errorf("connect to IMAP server: %w", err)
+		err = fmt.Errorf("connect to IMAP server: %w", err)
+		return err
 	}
 	if m != nil {
 		m.RecordIMAPConnection(true, time.Since(connectStart))
@@ -195,14 +216,15 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 		if m != nil {
 			m.FetchErrors.Inc()
 		}
-		return fmt.Errorf("fetch DMARC reports: %w", err)
+		err = fmt.Errorf("fetch DMARC reports: %w", err)
+		return err
 	}
 
 	if m != nil {
 		m.ReportsFetched.Add(float64(len(result.Reports)))
 	}
 
-	if len(result.Reports) == 0 {
+	if len(result.MessageIDs) == 0 {
 		log.Info().Msg("no new reports found")
 		if m != nil {
 			m.RecordFetchDuration(time.Since(fetchStart))
@@ -211,23 +233,50 @@ func fetchIMAPReports(cfg *config.Config, store *storage.Storage, m *metrics.Met
 		return nil
 	}
 
-	log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-	processed, _ := processReports(result.Reports, cfg.MaxReportSizeBytes(), store, m)
+	maxSize := cfg.MaxReportSizeBytes()
+	processed, outcomes := processReports(result.Reports, maxSize, store, m)
+
+	var done, deadletter []uint32
+	for _, uid := range result.MessageIDs {
+		counts, hasReports := outcomes[uid]
+		switch {
+		case hasReports && counts.parsed == 0:
+			deadletter = append(deadletter, uid)
+		case counts.stored < counts.parsed:
+			// Retry the whole message. SaveReport skips reports already stored.
+			continue
+		default:
+			done = append(done, uid)
+		}
+	}
+
+	if len(deadletter) > 0 {
+		// Both intakes share the existing IMAP_DEADLETTER_BOX setting.
+		mailbox := cfg.Maildir.DeadletterMailbox
+		err = client.MoveMessages(deadletter, mailbox)
+		if err != nil {
+			log.Error().Err(err).Str("mailbox", mailbox).Msg("failed to move messages to deadletter mailbox")
+		} else {
+			log.Info().Int("count", len(deadletter)).Str("mailbox", mailbox).Msg("moved messages to deadletter mailbox")
+		}
+	}
 
 	// Post-processing: mark as seen and/or move messages
-	if len(result.MessageIDs) > 0 {
+	if len(done) > 0 {
 		if cfg.IMAP.MarkAsSeen {
-			if err := client.MarkAsSeen(result.MessageIDs); err != nil {
+			err = client.MarkAsSeen(done)
+			if err != nil {
 				log.Error().Err(err).Msg("failed to mark messages as seen")
 			} else {
-				log.Info().Int("count", len(result.MessageIDs)).Msg("marked messages as seen")
+				log.Info().Int("count", len(done)).Msg("marked messages as seen")
 			}
 		}
 		if cfg.IMAP.ProcessedMailbox != "" {
-			if err := client.MoveMessages(result.MessageIDs, cfg.IMAP.ProcessedMailbox); err != nil {
+			err = client.MoveMessages(done, cfg.IMAP.ProcessedMailbox)
+			if err != nil {
 				log.Error().Err(err).Msg("failed to move messages to processed mailbox")
 			} else {
-				log.Info().Int("count", len(result.MessageIDs)).Str("mailbox", cfg.IMAP.ProcessedMailbox).Msg("moved messages to processed mailbox")
+				log.Info().Int("count", len(done)).Str("mailbox", cfg.IMAP.ProcessedMailbox).Msg("moved messages to processed mailbox")
 			}
 		}
 	}
@@ -256,49 +305,48 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 		if m != nil {
 			m.FetchErrors.Inc()
 		}
-		return fmt.Errorf("maildir client: %w", err)
+		err = fmt.Errorf("maildir client: %w", err)
+		return err
 	}
 	result, err := client.FetchDMARCReports()
 	if err != nil {
 		if m != nil {
 			m.FetchErrors.Inc()
 		}
-		return fmt.Errorf("fetch DMARC reports from maildir: %w", err)
+		err = fmt.Errorf("fetch DMARC reports from maildir: %w", err)
+		return err
 	}
 
 	if m != nil {
 		m.ReportsFetched.Add(float64(len(result.Reports)))
 	}
 
-	processed := 0
-	var failed []uint32
-	if len(result.Reports) > 0 {
-		log.Info().Int("count", len(result.Reports)).Msg("processing reports")
-		processed, failed = processReports(result.Reports, cfg.MaxReportSizeBytes(), store, m)
-	} else {
-		log.Info().Msg("no new reports found")
-	}
+	maxSize := cfg.MaxReportSizeBytes()
+	processed, outcomes := processReports(result.Reports, maxSize, store, m)
 
-	// Messages that carried no report at all, and messages whose report did
-	// not parse or store, go to the deadletter mailbox: the operator sees
-	// them there instead of them passing as processed.
-	deadletter := append(result.DeadletterIDs, failed...)
+	// Maildir has no unread flag. Both kinds of failure leave new/ for
+	// the deadletter mailbox, along with mail that carried no report.
+	deadletter := result.DeadletterIDs
+	var remaining []uint32
+	for _, id := range result.MessageIDs {
+		if outcomes[id].stored == 0 {
+			deadletter = append(deadletter, id)
+			continue
+		}
+		remaining = append(remaining, id)
+	}
 	if len(deadletter) > 0 {
-		if err := client.MoveToDeadletter(deadletter); err != nil {
+		err = client.MoveToDeadletter(deadletter)
+		if err != nil {
 			log.Error().Err(err).Str("mailbox", cfg.Maildir.DeadletterMailbox).Msg("failed to move messages to deadletter mailbox")
 		} else {
 			log.Info().Int("count", len(deadletter)).Str("mailbox", cfg.Maildir.DeadletterMailbox).Msg("moved messages to deadletter mailbox")
 		}
 	}
 
-	// Every other message read in this cycle leaves new/: a Maildir has no
-	// unseen flag, so a message left there is read again on every following
-	// cycle.
-	remaining := slices.DeleteFunc(slices.Clone(result.MessageIDs), func(id uint32) bool {
-		return slices.Contains(deadletter, id)
-	})
 	if len(remaining) > 0 {
-		if err := client.MoveToCur(remaining); err != nil {
+		err = client.MoveToCur(remaining)
+		if err != nil {
 			log.Error().Err(err).Msg("failed to move messages to cur")
 		} else {
 			log.Info().Int("count", len(remaining)).Msg("moved messages to cur")
@@ -314,16 +362,23 @@ func fetchMaildirReports(cfg *config.Config, store *storage.Storage, m *metrics.
 	return nil
 }
 
-// processReports parses and stores the report attachments of one batch,
-// rejecting a report over maxReportSize bytes. It returns how many reports
-// were saved, and the IDs of the messages that reached the store with
-// nothing, so the caller can flag them to the operator.
-func processReports(reports []imap.Report, maxReportSize int64, store *storage.Storage, m *metrics.Metrics) (int, []uint32) {
-	processed := 0
-	var failed []uint32
-	for _, report := range reports {
-		before := processed
+type reportCounts struct {
+	parsed int
+	stored int
+}
 
+// processReports returns the number of reports stored and per-message counts
+// so each intake can decide what to do with a partial or failed batch.
+func processReports(reports []imap.Report, maxReportSize int64, store *storage.Storage, m *metrics.Metrics) (int, map[uint32]reportCounts) {
+	if len(reports) == 0 {
+		log.Info().Msg("no new reports found")
+		return 0, nil
+	}
+	log.Info().Int("count", len(reports)).Msg("processing reports")
+	processed := 0
+	outcomes := make(map[uint32]reportCounts, len(reports))
+	for _, report := range reports {
+		var counts reportCounts
 		for _, attachment := range report.Attachments {
 			if m != nil {
 				m.AttachmentsTotal.Inc()
@@ -341,11 +396,13 @@ func processReports(reports []imap.Report, maxReportSize int64, store *storage.S
 				}
 				continue
 			}
+			counts.parsed++
 			if m != nil {
 				m.ReportsParsed.Inc()
 			}
 
-			if err := store.SaveReport(feedback); err != nil {
+			err = store.SaveReport(feedback)
+			if err != nil {
 				log.Error().Err(err).
 					Str("report_id", feedback.ReportMetadata.ReportID).
 					Str("message_id", report.MessageID).
@@ -366,14 +423,11 @@ func processReports(reports []imap.Report, maxReportSize int64, store *storage.S
 				Str("domain", feedback.PolicyPublished.Domain).
 				Int("messages", feedback.GetTotalMessages()).
 				Msg("saved report")
-			processed++
+			counts.stored++
 		}
 
-		// Nothing in this message reached the store: no report attachment that
-		// parsed, or a save that failed.
-		if processed == before {
-			failed = append(failed, report.UID)
-		}
+		outcomes[report.UID] = counts
+		processed += counts.stored
 	}
-	return processed, failed
+	return processed, outcomes
 }

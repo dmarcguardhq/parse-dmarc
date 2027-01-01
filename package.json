@@ -9,7 +9,7 @@
   },
   "description": "DMARC Report Parser and Dashboard",
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "@vitejs/plugin-vue": "^6.0.8",
     "convert-svgs": "^1.0.5",
     "lightningcss": "^1.33.0",

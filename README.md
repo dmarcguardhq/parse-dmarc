@@ -139,7 +139,7 @@ Every setting in this table is an environment variable or a key in `config.json`
 | Move processed mail to          | `IMAP_PROCESSED_MAILBOX`         | unset                                                        |
 | IMAP idle timeout, seconds      | `IMAP_TIMEOUT_SECONDS`           | `60`                                                         |
 | Maildir intake instead of IMAP  | `MAILDIR_PATH`                   | unset                                                        |
-| Maildir deadletter mailbox      | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
+| IMAP or Maildir deadletter box  | `IMAP_DEADLETTER_BOX`            | `DEADLETTER`                                                 |
 | Database file                   | `DATABASE_PATH`                  | `~/.parse-dmarc/db.sqlite`, `/data/parse-dmarc.db` in Docker |
 | HTTP listen                     | `SERVER_HOST`, `SERVER_PORT`     | `127.0.0.1`, `8080`, `0.0.0.0` in Docker                     |
 | Origins that may call the API   | `CORS_ALLOWED_ORIGINS`           | unset: no CORS headers                                       |
@@ -158,6 +158,10 @@ The dashboard listens on loopback unless `SERVER_HOST` says otherwise. Set `SERV
 Providers: Gmail is `imap.gmail.com` on 993 with an App Password. Microsoft 365 is `outlook.office365.com` on 993. Anything else is port 993 with TLS unless its documentation says otherwise.
 
 Note: If using Gmail, to have processed messages moved to the trash, set the `IMAP_PROCESSED_MAILBOX` environment variable to `[Gmail]/Trash`.
+
+If none of a message's report attachments parse, the IMAP client moves it to `IMAP_DEADLETTER_BOX` (default `DEADLETTER`, configured as `maildir.deadletter_mailbox` in JSON). For example, a TLS report sent as a `.json.gz` attachment goes there. Give the IMAP user permission to create that mailbox or create it first.
+
+If any report parses but cannot be saved, the message stays unread in `IMAP_MAILBOX` for the next fetch. Reports already stored are skipped on retry. Messages with no recognized report attachment follow the usual `IMAP_MARK_AS_SEEN` and `IMAP_PROCESSED_MAILBOX` settings.
 
 An IMAP server whose certificate comes from your own CA fails with `x509: certificate signed by unknown authority`. Mount the CA bundle and point `IMAP_TLS_CA_FILE` at it; verification stays on. `IMAP_TLS_SKIP_VERIFY=true` also connects and is the last resort, because the session can then be intercepted. `IMAP_STARTTLS=true` dials plaintext, usually port 143, and upgrades; it takes precedence over `IMAP_USE_TLS`. Turning TLS off entirely is plaintext IMAP, and most servers refuse `LOGIN` on it.
 
